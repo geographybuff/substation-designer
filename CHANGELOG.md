@@ -7,6 +7,16 @@ builds attached on the [GitHub Releases page](https://github.com/geographybuff/s
 ## [Unreleased]
 
 ### Added
+- New project 9, Over the Easement: a buried gas pipeline crosses the site between the incoming 69 kV
+  line and the station, and nothing may be built on it. Choose rigid or strain bus: strain bus can
+  span the easement between dead-end structures, but needs 50 % more phase spacing and clearance and
+  a structure at every end and corner, so the rest of the station is best built with rigid bus.
+- Strain bus (projects with the bus choice): a Strain bus tool, and a Construction choice for any
+  bus in the Inspector, which shows its structures, sag and tension. The review checks that its
+  dead-end and angle structures stand on clear, buildable ground inside the fence, that no span is
+  too short to string or so long it needs more than 13,350 N of tension (§4.12.1.7), and that its
+  wider clearances are kept (§4.9). In 3D it hangs in catenaries from H-frame structures with
+  insulator strings and slack taps to the equipment. A new Field Guide article compares the two.
 - Sound. Each piece of equipment plays about two seconds of its normal operating sound as you place
   it: transformers and regulators hum at 120 Hz (twice the 60 Hz system frequency) with harmonics,
   louder for bigger transformers and with fan noise when forced-air cooled; regulators change tap;
@@ -34,6 +44,11 @@ builds attached on the [GitHub Releases page](https://github.com/geographybuff/s
   to its page.
 
 ### Changed
+- 3D view: the early projects keep one Bus tool, and the 3D view builds each bus as a real station
+  would. A short straight connection between two pieces of equipment (or down from a bus) hangs as a
+  taut flexible jumper with no posts of its own, taut enough that its phases never swing into each
+  other's clearance; everything else is rigid tube on supports. Where buses at two levels meet, each
+  phase drops on a flexible loop instead of a rigid riser.
 - Tutorial: a step that asks for one voltage now highlights only that toolbox entry (First Light's
   primary disconnect switch pulses the 69 kV entry, not the 12.47 kV one).
 - Keep the Lights On tutorial: the voltage regulation step finishes as soon as bus regulators are

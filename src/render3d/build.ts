@@ -10,6 +10,7 @@ import type { Vec2 } from '../engine/types';
 import { applyTint, LineBatch, PartBatch, type BatchMesh } from './batch';
 import type { RenderConfig } from './config';
 import { buildConductors, buildShieldWires, type PortRef } from './conductors';
+import { buildStrainBuses } from './strain';
 import { itemMatrix, localDirToPlan, localToPlan } from './coords';
 import { unitBoxEdges } from './geometries';
 import type { ResourceLibrary } from './library';
@@ -109,6 +110,7 @@ export function buildScene(model: SceneModel, cfg: RenderConfig, lib: ResourceLi
 
   // Conductors, shield wires, lines leaving the site.
   const { hasLive } = buildConductors(p, itemBatch, model, ports, cfg.animations);
+  buildStrainBuses(p, itemBatch, model, ports);
   buildShieldWires(lines, getLineMaterial(lib, 'shield'), model, hi);
   const corridors = buildOffsite(p, itemBatch, lines, wireMat, model, offsite, cfg.scenery);
 

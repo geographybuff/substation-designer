@@ -38,7 +38,7 @@ function engineCheckIds(): string[] {
 }
 
 const ARTICLE_IDS = new Set(ARTICLES.map((a) => a.id));
-const DRAWING_TOOLS = new Set(['bus', 'highbus', 'fence', 'shieldwire']);
+const DRAWING_TOOLS = new Set(['bus', 'highbus', 'strainbus', 'fence', 'shieldwire']);
 
 /** Structural checks every Help must pass. */
 function expectWellFormed(h: Help, level: LevelDef, where: string): void {
@@ -97,7 +97,7 @@ describe('help coverage', () => {
     const ALL: Record<ObjectiveKind, true> = {
       feeders_served: true, feeder_protection: true, transformer_protection: true, voltage_regulation: true, bypass_reclosers: true, bypass_regulators: true,
       shielding: true, grounding_safe: true, fence: true, transformer_capacity: true, mobile_provision: true, expansion_area: true, n_minus_1_transformer: true,
-      switching_scheme: true, line_protection: true, arresters: true, capacitor_kvar: true, removal_path: true, clearances: true,
+      switching_scheme: true, line_protection: true, arresters: true, capacitor_kvar: true, removal_path: true, clearances: true, strain_span: true,
     };
     for (const kind of Object.keys(ALL) as ObjectiveKind[]) expect(OBJECTIVE_HELP[kind], kind).toBeTypeOf('function');
   });

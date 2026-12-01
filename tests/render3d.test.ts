@@ -9,7 +9,7 @@ import type { PlacedItem, Rotation } from '../src/engine/types';
 import { applyPreset, DEFAULT_GRAPHICS, PRESETS } from '../src/settings/graphics';
 import { buildScene } from '../src/render3d/build';
 import { needsNewRenderer, renderConfig, sceneKey, type RenderConfig } from '../src/render3d/config';
-import { buildChains, junctionClearance, junctionZones, MIN_GAP, offsetPolyline, planSupports, PORT_INSET, type Chain, type PortRef } from '../src/render3d/conductors';
+import { buildChains, chooseForms, jumperMaxM, jumperSagM, jumperTautLimitM, junctionClearance, junctionZones, MIN_GAP, offsetPolyline, planSupports, PORT_INSET, type Chain, type PortRef } from '../src/render3d/conductors';
 import { CAMPAIGN } from '../src/levels';
 import { SOLUTIONS } from '../src/levels/solutions';
 import { setSiteAltitude } from '../src/engine/site';
@@ -167,7 +167,7 @@ describe('conductors', () => {
 
   it('draws a junction the same way whatever order its buses were drawn in', () => {
     // A four-way junction at (10, 10): the vertical run is longer, so it is the main run.
-    const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false });
+    const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false, form: 'auto' as const });
     const layouts = {
       verticalThrough: [c('V', [10, 0], [10, 20]), c('W', [4, 10], [10, 10]), c('E', [10, 10], [14, 10])],
       horizontalThrough: [c('H', [4, 10], [14, 10]), c('N', [10, 0], [10, 10]), c('S', [10, 10], [10, 20])],
@@ -191,7 +191,7 @@ describe('conductors', () => {
 describe('bus supports', () => {
   const portsOf = (model: ReturnType<typeof buildSceneModel>): PortRef[] =>
     model.items.flatMap((it) => footprintOf(it).ports.map((p) => ({ itemId: it.id, portId: p.id, pos: localToPlan(it, p.local.x, p.local.y), dir: localDirToPlan(it.rot, p.dir.x, p.dir.y), terminals: null })));
-  const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false });
+  const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false, form: 'auto' as const });
   const runLen = (ch: Chain) => ch.pts.reduce((l, p, i) => (i ? l + Math.hypot(p.x - ch.pts[i - 1]!.x, p.y - ch.pts[i - 1]!.y) : 0), 0);
 
   it('frame a four-way junction symmetrically on the run above and the run beneath', () => {
@@ -227,6 +227,28 @@ describe('bus supports', () => {
     expect(sup2[sup2.length - 1]).toBeCloseTo(25 - PORT_INSET, 6);
   });
 
+  it('hang a short straight run between two terminals as a taut jumper, and keep everything else rigid', () => {
+    const ports = (xs: number[]): PortRef[] => xs.map((x, i) => ({ itemId: `D${i}`, portId: 'a', pos: { x, y: 10 }, dir: { x: i % 2 ? -1 : 1, y: 0 }, terminals: null }));
+    const form = (conds: ReturnType<typeof c>[], pr: PortRef[]) => chooseForms(buildChains({ conductors: conds }, pr));
+    // 2 m between a switch and a recloser: a jumper.
+    expect(form([c('A', [10, 10], [12, 10])], ports([10, 12]))).toEqual(['jumper']);
+    // Too long to hang without supports at 12.47 kV.
+    expect(form([c('A', [10, 10], [16, 10])], ports([10, 16]))).toEqual(['rigid']);
+    // A corner needs a support.
+    expect(form([c('A', [10, 10], [12, 10], [12, 12])], [...ports([10]), { itemId: 'X', portId: 'b', pos: { x: 12, y: 12 }, dir: { x: 0, y: -1 }, terminals: null }])).toEqual(['rigid']);
+    // A free end has nothing to hang from.
+    expect(form([c('A', [10, 10], [12, 10])], ports([10]))).toEqual(['rigid']);
+    // Something taps it on the way: rigid, so the tap has a bus to connect to.
+    const tapped = form([c('A', [10, 10], [13, 10]), c('T', [11.5, 10], [11.5, 6])], ports([10, 13]));
+    expect(tapped[0]).toBe('rigid');
+    // Built rigid by the player (projects with the bus choice): stays rigid.
+    expect(chooseForms(buildChains({ conductors: [{ ...c('A', [10, 10], [12, 10]), form: 'rigid' as const }] }, ports([10, 12])))).toEqual(['rigid']);
+  });
+
+  it('never let a jumper sag enough for its phases to swing into the Table 4-7 clearance', () => {
+    for (const kv of [12.47, 24.9, 34.5, 69, 115, 138, 161]) expect(jumperSagM(jumperMaxM(kv)), `${kv} kV`).toBeLessThanOrEqual(jumperTautLimitM(kv));
+  });
+
   const designs: Array<[string, () => { design: Parameters<typeof buildSceneModel>[0]; level: Parameters<typeof buildSceneModel>[1] }]> = [
     ...CAMPAIGN.map((l) => [`solution ${l.id}`, () => (setSiteAltitude(l.site.altitudeM), { design: SOLUTIONS[l.id]!(), level: l })] as [string, () => never]),
     ...['vthrough', 'hthrough', 'corner', 'sideentry'].map((v) => [`scenario ${v}`, () => scenario(v)] as [string, () => never]),
@@ -237,12 +259,20 @@ describe('bus supports', () => {
       const { design, level } = make();
       const model = buildSceneModel(design, level);
       const chains = buildChains(model, portsOf(model));
-      const sup = planSupports(chains);
+      const forms = chooseForms(chains);
+      const sup = planSupports(chains, undefined, forms);
       const zones = junctionZones(chains);
       chains.forEach((ch, idx) => {
         const mine = sup.filter((s) => s.chain === idx).map((s) => s.s).sort((a, b) => a - b);
         const L = runLen(ch);
         const label = `${ch.owners.join('+')} (${L.toFixed(1)} m)`;
+        if (forms[idx] === 'jumper') {
+          // A jumper hangs between what holds it: no supports, short and taut.
+          expect(mine, label).toEqual([]);
+          expect([ch.start.t, ch.end.t], label).not.toContain('free');
+          expect(L, label).toBeLessThanOrEqual(jumperMaxM(ch.kv) + 1e-9);
+          return;
+        }
         const blocked = (s: number) => zones[idx]!.all.some((k) => Math.abs(s - k.s) < k.d);
         // Only a short link between two other runs may rely on its risers alone.
         if (!(ch.start.t === 'tee' && ch.end.t === 'tee')) expect(mine.length, label).toBeGreaterThan(0);

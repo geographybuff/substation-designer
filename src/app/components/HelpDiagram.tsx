@@ -156,6 +156,35 @@ const DIAGRAMS: Record<HelpDiagramId, { caption: string; svg: () => JSX.Element 
       </>
     ),
   },
+  'strain-span': {
+    caption: 'Strain bus over an easement: stranded conductor between dead-end structures standing outside it, with a slack tap down to the equipment at each end.',
+    svg: () => (
+      <>
+        <defs>
+          <pattern id="hatch-easement" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="#64748b" stroke-width="2" />
+          </pattern>
+        </defs>
+        <rect x={62} y={58} width={66} height={22} fill="url(#hatch-easement)" opacity={0.6} />
+        <Label x={95} y={90} t="easement: no foundations" />
+        {[34, 156].map((x) => (
+          <g key={x} stroke={C.dim} stroke-width={2} fill="none">
+            <line x1={x - 8} y1={80} x2={x - 8} y2={18} />
+            <line x1={x + 8} y1={80} x2={x + 8} y2={18} />
+            <line x1={x - 11} y1={20} x2={x + 11} y2={20} />
+          </g>
+        ))}
+        <path d="M42 26 Q95 46 148 26" fill="none" stroke={C.hv} stroke-width={2} />
+        <path d="M26 26 Q18 40 12 58" fill="none" stroke={C.hv} stroke-width={1.6} stroke-dasharray="3 2" />
+        <path d="M164 26 Q172 40 176 58" fill="none" stroke={C.hv} stroke-width={1.6} stroke-dasharray="3 2" />
+        <rect x={4} y={58} width={16} height={16} rx={2} fill="#0f172a" stroke={C.dev} stroke-width={2} />
+        <Sw x={170} y={66} />
+        <Label x={95} y={14} t="strain span" color={C.hv} />
+        <Label x={34} y={12} t="dead-end" />
+        <Label x={156} y={12} t="dead-end" />
+      </>
+    ),
+  },
   'xfmr-primary': {
     caption: 'Transformer primary: a disconnect switch, then a protective device (fuses, or a circuit switcher or breaker with relays), then the transformer.',
     svg: () => (

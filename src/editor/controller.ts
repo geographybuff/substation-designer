@@ -519,7 +519,7 @@ export class EditorController {
         kv = design.conductors.find((c) => c.id === snapped.conductorId)!.kv;
       }
       if (kv !== s.tool.kv) store.set({ tool: { ...s.tool, kv } });
-      this.busDraft = { points: [snapped.point], cursor: snapped.point, kv, elevation: s.tool.elevation, horizontalFirst: true };
+      this.busDraft = { points: [snapped.point], cursor: snapped.point, kv, elevation: s.tool.elevation, construction: s.tool.construction, horizontalFirst: true };
       this.push();
       return;
     }
@@ -545,7 +545,7 @@ export class EditorController {
     this.busDraft = null;
     const design = store.get().design;
     if (d && design && d.points.length >= 2) {
-      commit(addConductor(design, d.points, d.kv, d.elevation));
+      commit(addConductor(design, d.points, d.kv, d.elevation, undefined, d.construction));
       sfx.ui('bus', d.kv);
     }
     this.push();

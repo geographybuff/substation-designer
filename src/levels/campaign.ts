@@ -11,6 +11,9 @@ export function fixture(id: string, kind: ItemKind, x: number, y: number, kv: nu
 
 const DIST_TOOLS_BASIC: ItemKind[] = ['switch', 'fuse', 'transformer', 'recloser', 'feeder_exit'];
 
+/** Enough for strain bus across the easement and rigid bus elsewhere, not for strain bus everywhere. */
+const BUDGET_L9 = 620_000;
+
 export const L1_FIRST_LIGHT: LevelDef = {
   id: 'l1-first-light',
   order: 1,
@@ -536,6 +539,93 @@ export const L8_THIN_AIR: LevelDef = {
     { id: 't2', title: 'Altitude clearances', body: 'Footprints and bus heights already use the altitude-corrected clearances. Keep the larger gaps between equipment and buses, and between live parts and the fence.', until: 'objective:clearances', objective: 'clearances' },
     { id: 't3', title: 'Derated transformer', body: 'Pick a transformer rating whose derated top rating still covers the 10-year forecast. The Review panel\'s Transformer capacity line shows the derated value.', until: 'objective:transformer_capacity', highlightTool: 'transformer', objective: 'transformer_capacity' },
     { id: 't4', title: 'Finish up', body: 'Add arresters, regulate voltage, design the ground grid and fence the yard, as in the earlier projects.' },
+  ],
+};
+
+export const L9_OVER_THE_EASEMENT: LevelDef = {
+  id: 'l9-over-the-easement',
+  order: 9,
+  title: 'Over the Easement',
+  subtitle: 'Rigid bus or strain bus',
+  client: 'Twin Forks Electric Cooperative',
+  briefing: [
+    'Twin Forks EC bought a parcel for a new 69/12.47 kV substation, but a buried natural-gas pipeline crosses it between the incoming 69 kV line and the only level ground for the station. The pipeline company allows overhead conductors across its easement and a fence, but no foundations.',
+    'Rigid bus needs a support every few metres, so it cannot cross the easement. Strain bus can: stranded conductors pulled taut between dead-end structures on either side. But strain bus needs 50 % more phase spacing and clearance, and a structure at every end and corner, so use it only where it pays and build the rest with rigid bus.',
+  ],
+  topics: [
+    { text: 'Strain bus design (§4.12)', cite: { page: [176, 184], section: '4.12' } },
+    { text: 'Non-rigid conductors: +50 % clearances (§4.9)', cite: { page: 156, section: '4.9' } },
+    { text: 'Low-profile structures and rigid bus (§4.2.4)', cite: { page: 120, section: '4.2.4' } },
+    { text: 'Rigid bus design (§4.11)', cite: { page: [163, 176], section: '4.11' } },
+  ],
+  site: {
+    width: 70,
+    depth: 42,
+    altitudeM: 300,
+    soilResistivity: 110,
+    isokeraunicDays: 42,
+    roadSide: 'S',
+    noBuild: [{ x: 9, y: 0, w: 12, h: 42, label: 'Gas pipeline easement' }],
+    notes: ['A buried gas pipeline runs north-south across the west end: no foundations within its easement.', 'The fence may cross the easement.', 'County road along the south side.'],
+  },
+  system: {
+    hvKV: 69,
+    lvKV: 12.47,
+    hvFaultKA: 6,
+    hvGroundFaultKA: 5,
+    xOverR: 8,
+    splitFactor: 0.6,
+    faultDurationS: 0.5,
+    loadMVA: 5,
+    growthPct: 2,
+    horizonYears: 10,
+    powerFactor: 0.95,
+    hvEffectivelyGrounded: true,
+    feeders: [
+      { name: 'Feeder 1 — Pipeline Road', share: 0.5, customers: 820 },
+      { name: 'Feeder 2 — Forks Crossing', share: 0.5, customers: 800 },
+    ],
+  },
+  fixtures: [fixture('L1', 'line_terminal', 1, 15, 69, 'Line from Twin Forks', { flow: 'in' })],
+  tools: [...DIST_TOOLS_BASIC],
+  features: { fence: true, groundGrid: false, shieldWires: false, surfacing: false, busChoice: true },
+  checksOff: ['volt.', 'surge.', 'shield.', 'ground.', 'aux.', 'layout.removal'],
+  budget: BUDGET_L9,
+  objectives: [
+    { id: 'o1', kind: 'feeders_served', text: 'Serve both feeders from the 12.47 kV bus' },
+    { id: 'o2', kind: 'strain_span', text: 'Carry the 69 kV line across the pipeline easement on strain bus', cite: { page: [176, 184], section: '4.12' } },
+    { id: 'o3', kind: 'feeder_protection', text: 'Give each feeder its own recloser or breaker', cite: { page: 122, section: '4.3.1' } },
+    { id: 'o4', kind: 'transformer_protection', text: 'Protect the transformer primary', cite: { page: 122, section: '4.3.2' } },
+    { id: 'o5', kind: 'transformer_capacity', text: 'Size the transformer for the 10-year load forecast', cite: { page: 41, section: '2.1' } },
+    { id: 'o6', kind: 'fence', text: 'Fence the yard with proper safety clearance', cite: { page: 158, figure: '4-21' } },
+  ],
+  simYears: 10,
+  reliabilityTarget: 400,
+  tutorial: [
+    {
+      id: 't1',
+      title: 'What is new here',
+      body: 'This project has two kinds of bus. Rigid bus is aluminum tube on post insulators: compact, easy to maintain, but it needs a support every few metres. Strain bus is stranded conductor pulled taut between dead-end structures: it spans open ground, but its phases need 50 % more room and every end and corner needs a structure (crossed boxes in plan). Select any bus to switch it between the two in the Inspector.',
+    },
+    {
+      id: 't2',
+      title: 'Span the easement',
+      body: 'Place the primary disconnect switch east of the hatched easement. Then pick Strain bus (69 kV) and draw from the line terminal straight across to the switch. Its dead-end structures stand 1 m in from each end, both outside the easement; the span hangs over it.',
+      until: 'objective:strain_span',
+      highlightTool: 'strainbus',
+      highlightSide: 'hv',
+      objective: 'strain_span',
+      diagram: 'strain-span',
+    },
+    {
+      id: 't3',
+      title: 'Rigid bus for the bays',
+      body: 'Build the rest as in First Light with Rigid bus: fuses, transformer, the 12.47 kV bus and two feeder bays. In compact bays strain bus would not fit (wider phase spacing) and its structures would cost more than rigid supports. Finally fence the yard and press Energize.',
+      until: 'feeders_protected',
+      highlightTool: 'bus',
+      highlightSide: 'lv',
+      objective: 'feeder_protection',
+    },
   ],
 };
 

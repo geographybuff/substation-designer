@@ -46,7 +46,7 @@ export type Screen = 'menu' | 'levels' | 'editor' | 'results' | 'guide' | 'setti
 export type Tool =
   | { kind: 'select' }
   | { kind: 'place'; item: ItemKind; kv: number }
-  | { kind: 'bus'; kv: number; elevation: 'low' | 'high' }
+  | { kind: 'bus'; kv: number; elevation: 'low' | 'high'; construction?: 'strain' }
   | { kind: 'fence' }
   | { kind: 'shieldwire' }
   | { kind: 'erase' };

@@ -49,6 +49,8 @@ export interface Chain {
   drop: number;
   /** Junctions where this run passes straight beneath another run and connects to it. */
   crossings: Vec2[];
+  /** 'auto': the renderer picks rigid tube or a flexible jumper (see chooseForms). */
+  form: 'auto' | 'rigid';
 }
 
 const EPS = 0.02;
@@ -114,7 +116,9 @@ const pieceLen = (pts: readonly Vec2[]) => {
 
 /** Group conductors into continuous runs and classify their ends. Pure: exported for tests. */
 export function buildChains(model: Pick<SceneModel, 'conductors'>, ports: readonly PortRef[]): Chain[] {
+  // Strain buses are drawn on their own (strain.ts); runs that land on them end there.
   let conds: Piece[] = model.conductors
+    .filter((c) => c.form !== 'strain')
     .map((c) => {
       const pts: Vec2[] = [];
       for (const p of c.points) if (!pts.length || !near(pts[pts.length - 1]!, p)) pts.push({ x: p.x, y: p.y });
@@ -203,7 +207,7 @@ export function buildChains(model: Pick<SceneModel, 'conductors'>, ports: readon
         const ca = conds[a.ci]!.c;
         const cb = conds[b.ci]!.c;
         if (a.ci === b.ci) continue;
-        if (Math.abs(ca.height - cb.height) > 1e-3 || Math.abs(ca.phaseSpacing - cb.phaseSpacing) > 1e-3) continue;
+        if (Math.abs(ca.height - cb.height) > 1e-3 || Math.abs(ca.phaseSpacing - cb.phaseSpacing) > 1e-3 || ca.form !== cb.form) continue;
         const da = outDir(a);
         const db = outDir(b);
         pairs.push({ a, b, score: da.x * db.x + da.y * db.y, len: pieceLen(conds[a.ci]!.pts) + pieceLen(conds[b.ci]!.pts), ew: Math.abs(da.x) });
@@ -305,6 +309,7 @@ export function buildChains(model: Pick<SceneModel, 'conductors'>, ports: readon
       end: closed ? { t: 'free' } : tailKind,
       drop: 0,
       crossings: [],
+      form: c0.form === 'rigid' ? 'rigid' : 'auto',
     });
   }
   for (const cp of crossPieces) chains[chainOf[cp.ci]!]!.crossings.push(cp.at);
@@ -339,23 +344,28 @@ function own(ctx: Ctx, id: string): void {
   ctx.p.use(ctx.batch, id);
 }
 
-function jumpers(ctx: Ctx, phase: readonly Vec2[], h: number, port: PortRef): void {
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * The device terminal each phase connects to, pairing them so the leads are shortest overall: for a
+ * straight entry that is the sorted order; for a bus arriving from the side it nests them instead of
+ * crossing them at random. Without terminal data, each phase ends where it is, at height h.
+ */
+export function pairTerminals(phase: readonly Vec2[], h: number, port: PortRef): P3[] {
   const T = port.terminals;
-  if (!T || T.length === 0) return;
+  if (!T || T.length === 0) return phase.map((q) => ({ x: q.x, y: h, z: q.y }));
   const ax = -port.dir.y;
   const ay = port.dir.x;
-  const P = phase.map((q) => ({ q, s: q.x * ax + q.y * ay })).sort((a, b) => a.s - b.s);
+  const P = phase.map((q, i) => ({ q, i, s: q.x * ax + q.y * ay })).sort((a, b) => a.s - b.s);
   let Ts = T.map((t) => ({ t, s: t.x * ax + t.z * ay })).sort((a, b) => a.s - b.s);
-  // Pair phases with terminals so the jumpers are shortest overall: for a straight entry that is the
-  // sorted order; for a bus arriving from the side it nests them instead of crossing them at random.
   if (Ts.length === P.length && P.length === 3) {
     const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
     const cost = (pm: number[]) => pm.reduce((sum, j, i) => sum + (Ts[j]!.t.x - P[i]!.q.x) ** 2 + (Ts[j]!.t.z - P[i]!.q.y) ** 2, 0);
     const best = perms.reduce((a, b) => (cost(b) < cost(a) - 1e-9 ? b : a));
     Ts = best.map((j) => Ts[j]!);
   }
+  const out: P3[] = new Array(phase.length);
   for (let i = 0; i < P.length; i++) {
-    const q = P[i]!.q;
     let t = Ts.length === P.length ? Ts[i]!.t : Ts[0]!.t;
     if (Ts.length !== P.length) {
       let bd = Infinity;
@@ -367,11 +377,46 @@ function jumpers(ctx: Ctx, phase: readonly Vec2[], h: number, port: PortRef): vo
         }
       }
     }
+    out[P[i]!.i] = { x: t.x, y: t.y, z: t.z };
+  }
+  return out;
+}
+
+/** Flexible leads from the bus end down to a device's terminals. */
+function jumpers(ctx: Ctx, phase: readonly Vec2[], h: number, port: PortRef): void {
+  const T = pairTerminals(phase, h, port);
+  for (let i = 0; i < phase.length; i++) {
+    const q = phase[i]!;
+    const t = T[i]!;
     const len = Math.hypot(t.x - q.x, t.y - h, t.z - q.y);
     const horiz = Math.hypot(t.x - q.x, t.z - q.y);
     ctx.p.lead(q.x, h, q.y, t.x, t.y, t.z, horiz > len * 0.6 ? Math.min(0.12, 0.06 * len) : 0, 0.02);
   }
 }
+
+/** A stranded conductor hanging between two points with the given mid-span sag. */
+export function hang(p: Parts, a: P3, b: P3, sag: number, r: number, segs = 10): void {
+  const n = p.hi ? segs : Math.max(3, Math.ceil(segs / 2));
+  let prev = a;
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    const q = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t - 4 * sag * t * (1 - t), z: a.z + (b.z - a.z) * t };
+    p.cyl('cable', prev.x, prev.y, prev.z, q.x, q.y, q.z, r, p.hi ? 6 : 4);
+    prev = q;
+  }
+}
+
+/** A flexible drop between bus levels: a slack loop bowing out along `dir` (plan) from the upper bus to the lower. */
+function dropLoop(p: Parts, x: number, z: number, yTop: number, yBottom: number, dir: Vec2, r: number): void {
+  const gap = yTop - yBottom;
+  const bow = Math.min(0.35, 0.25 * gap + 0.05);
+  const mid = { x: x + dir.x * bow, y: yBottom + gap * 0.45, z: z + dir.y * bow };
+  hang(p, { x, y: yTop, z }, mid, 0, r, 3);
+  hang(p, mid, { x, y: yBottom, z }, 0, r, 3);
+}
+
+/** Radius drawn for a stranded jumper or strain conductor (m), slightly exaggerated for legibility. */
+export const strandRadius = (kv: number) => Math.max(0.016, pipeRadius(kv) * 0.42);
 
 function busSupport(p: Parts, pts3: readonly Vec2[], h: number, kv: number): void {
   const r = pipeRadius(kv);
@@ -404,6 +449,54 @@ function busSupport(p: Parts, pts3: readonly Vec2[], h: number, kv: number): voi
     p.post(q.x, yb, q.y, insH);
     if (p.hi) p.box('aluminum', q.x - 0.06, h - r - 0.03, q.y - 0.06, q.x + 0.06, h - r + 0.02, q.y + 0.06);
   }
+}
+
+/** How the renderer builds a run: rigid tube on supports, or a flexible stranded jumper. */
+export type BusForm = 'rigid' | 'jumper';
+
+/** Longest run drawn as a flexible jumper (m): longer runs need supports (§4.11) or dead-end structures (§4.12). */
+export function jumperMaxM(kv: number): number {
+  return kv <= 38 ? 4 : kv <= 72.5 ? 6 : 8;
+}
+
+/** Sag a jumper is hung with (m): slack enough not to pull on the terminals (§4.12.1.9), but taut. */
+export function jumperSagM(length: number): number {
+  return 0.03 * length + 0.04;
+}
+
+/**
+ * Largest sag a jumper may have (m). In wind (about 30° swing) each phase moves sideways by
+ * sag·sin 30°; if neighbouring phases swing out of step the gap closes by twice that, and must stay
+ * at least the Table 4-7 metal-to-metal clearance.
+ */
+export function jumperTautLimitM(kv: number): number {
+  const vc = vclass(kv);
+  return (vc.rigidBusPhaseSpacingM - vc.minMetalToMetalM) / (2 * Math.sin(Math.PI / 6));
+}
+
+/**
+ * Projects without the bus choice have one Bus tool; this decides how each run is built in 3D.
+ * A run becomes a flexible jumper when it is one straight span held at both ends (equipment
+ * terminals, or a bus it drops from), nothing taps it on the way, it is short (jumperMaxM) and
+ * taut enough (jumperSagM within jumperTautLimitM). Everything else is rigid tube on supports
+ * (planSupports). Runs the player built as rigid stay rigid. Pure: exported for tests.
+ */
+export function chooseForms(chains: readonly Chain[], zones = junctionZones(chains)): BusForm[] {
+  return chains.map((ch, idx) => {
+    if (ch.form !== 'auto' || ch.closed) return 'rigid';
+    if (ch.start.t === 'free' || ch.end.t === 'free') return 'rigid';
+    if (ch.crossings.length || zones[idx]!.through.length) return 'rigid';
+    const pts = ch.pts;
+    for (let i = 1; i + 1 < pts.length; i++) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const c = pts[i + 1]!;
+      if (Math.abs((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) > 1e-6) return 'rigid';
+    }
+    const L = Math.hypot(pts[pts.length - 1]!.x - pts[0]!.x, pts[pts.length - 1]!.y - pts[0]!.y);
+    if (L > jumperMaxM(ch.kv) + 1e-9) return 'rigid';
+    return jumperSagM(L) <= jumperTautLimitM(ch.kv) ? 'jumper' : 'rigid';
+  });
 }
 
 /** A planned bus support: which run carries it, where along the run (m), and the three phase points it holds. */
@@ -500,11 +593,13 @@ export function junctionZones(chains: readonly Chain[]): Array<{ through: KeepOu
  * - then evenly in between so no span exceeds MAX_SPAN.
  * Pure: exported for tests.
  */
-export function planSupports(chains: readonly Chain[], phases?: readonly Vec2[][][]): SupportPlan[] {
+export function planSupports(chains: readonly Chain[], phases?: readonly Vec2[][][], forms?: readonly BusForm[]): SupportPlan[] {
   const zones = junctionZones(chains);
   const cums = chains.map((ch) => cumLengths(ch.pts));
   const out: SupportPlan[] = [];
   chains.forEach((ch, idx) => {
+    // A flexible jumper hangs between what it connects: no supports of its own.
+    if (forms?.[idx] === 'jumper') return;
     const pts = ch.pts;
     const n = pts.length;
     const cum = cums[idx]!;
@@ -631,9 +726,13 @@ export interface ConductorResult {
 export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, ports: readonly PortRef[], animations: boolean): ConductorResult {
   const ctx: Ctx = { p, batch };
   const chains = buildChains(model, ports);
+  const forms = chooseForms(chains);
   const phases = chains.map((ch) => [-1, 0, 1].map((k) => offsetPolyline(ch.pts, ch.closed, k * ch.sp)));
   const usedPorts = new Set<PortRef>();
-  const risers: Array<{ owner: string; x: number; z: number; y0: number; y1: number; r: number }> = [];
+  // Where one bus level connects to another, each phase drops on a flexible loop (§4.11.2.8: no captured rigid sections).
+  const risers: Array<{ owner: string; x: number; z: number; y0: number; y1: number; r: number; dir: Vec2 }> = [];
+  // A jumper that taps a bus above ends on that bus's phase lines, at its height.
+  const jumperEnds: Array<{ start?: P3[]; end?: P3[] }> = chains.map(() => ({}));
 
   // Taps: trim/extend each phase of the tapping run onto its own phase line of the main run.
   chains.forEach((ch, idx) => {
@@ -672,14 +771,17 @@ export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, p
       const hB = ch.height - ch.drop;
       const hM = main.height - main.drop;
       const owner = which === 'start' ? ch.owners[0]! : ch.owners[ch.owners.length - 1]!;
+      const ends: P3[] = [];
       order.forEach((k, rank) => {
         const E = ph[k]![ix]!;
         const target = lines[rank]!.s;
         const t = target - ((E.x - J.x) * u.x + (E.y - J.y) * u.y);
         const X = { x: E.x + u.x * t, y: E.y + u.y * t };
         ph[k]![ix] = X;
-        risers.push({ owner, x: X.x, z: X.y, y0: hB, y1: hM, r: pipeRadius(ch.kv) * 0.85 });
+        ends[k] = { x: X.x, y: hM, z: X.y };
+        if (forms[idx] !== 'jumper') risers.push({ owner, x: X.x, z: X.y, y0: hB, y1: hM, r: strandRadius(ch.kv), dir: { x: -u.x, y: -u.y } });
       });
+      if (forms[idx] === 'jumper') jumperEnds[idx]![which] = ends;
     }
   });
 
@@ -718,7 +820,7 @@ export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, p
       order.forEach((k, rank) => {
         const P = ph[k]![vi]!;
         const t = lines[rank]! - ((P.x - J.x) * u.x + (P.y - J.y) * u.y);
-        risers.push({ owner, x: P.x + u.x * t, z: P.y + u.y * t, y0: ch.height - ch.drop, y1: main.height - main.drop, r: pipeRadius(ch.kv) * 0.85 });
+        risers.push({ owner, x: P.x + u.x * t, z: P.y + u.y * t, y0: ch.height - ch.drop, y1: main.height - main.drop, r: strandRadius(ch.kv), dir: v });
       });
     }
   });
@@ -729,6 +831,29 @@ export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, p
     const r = pipeRadius(ch.kv);
     const ph = phases[idx]!;
     const n = ch.pts.length;
+    if (forms[idx] === 'jumper') {
+      // One taut, slack-hung stranded span from terminal (or bus above) to terminal.
+      const endAt = (which: 'start' | 'end'): P3[] => {
+        const ix = which === 'start' ? 0 : n - 1;
+        const phase = [ph[0]![ix]!, ph[1]![ix]!, ph[2]![ix]!];
+        const ek = ch[which];
+        if (ek.t === 'tee' && jumperEnds[idx]![which]) return jumperEnds[idx]![which]!;
+        if (ek.t === 'port') {
+          const port = ek.ports.find((q) => q.terminals?.length) ?? ek.ports[0]!;
+          for (const q of ek.ports) usedPorts.add(q);
+          return pairTerminals(phase, h, port);
+        }
+        return phase.map((q) => ({ x: q.x, y: h, z: q.y }));
+      };
+      const A = endAt('start');
+      const B = endAt('end');
+      own(ctx, ch.owners[0]!);
+      for (let k = 0; k < 3; k++) {
+        const len = Math.hypot(B[k]!.x - A[k]!.x, B[k]!.z - A[k]!.z);
+        hang(p, A[k]!, B[k]!, jumperSagM(len), strandRadius(ch.kv), 8);
+      }
+      return;
+    }
     for (let i = 0; i + 1 < n; i++) {
       const live = ch.live[i] === true && animations;
       if (live) hasLive = true;
@@ -757,7 +882,7 @@ export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, p
 
   // Bus supports (see planSupports). Runs sharing a support position at the same height share one structure.
   const supportKeys = new Set<string>();
-  for (const sp of planSupports(chains, phases)) {
+  for (const sp of planSupports(chains, phases, forms)) {
     const ch = chains[sp.chain]!;
     const h = ch.height - ch.drop;
     const c = sp.pts3[1]!;
@@ -770,7 +895,7 @@ export function buildConductors(p: Parts, batch: PartBatch, model: SceneModel, p
 
   for (const rz of risers) {
     own(ctx, rz.owner);
-    p.cyl('aluminum', rz.x, rz.y0 - rz.r, rz.z, rz.x, rz.y1 + rz.r * 0.5, rz.z, rz.r, p.hi ? 8 : 6);
+    dropLoop(p, rz.x, rz.z, rz.y1, rz.y0, rz.dir, rz.r);
   }
 
   // Devices tapped mid-run (port on the interior of a run).

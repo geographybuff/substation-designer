@@ -6,6 +6,7 @@ import { busHeight, CATALOG } from './catalog';
 import { clearanceClassFor } from './site';
 import { footprintOf, itemRect } from './items';
 import type { ConductorElevation, Design, ItemKind, LevelDef, Props, Rect, Rotation, SurfacingMaterial, Vec2, Vec3 } from './types';
+import { busConstructionOf, phaseSpacingOf, strainLayoutIn, type StrainLayout } from './strainBus';
 
 export interface SceneItem {
   id: string;
@@ -37,6 +38,10 @@ export interface SceneConductor {
   kv: number;
   elevation: ConductorElevation;
   energized: boolean;
+  /** 'auto': the 3D view picks rigid tube or flexible jumper (projects without the bus choice). */
+  form: 'auto' | 'rigid' | 'strain';
+  /** Dead-end structures, spans and taps of a strain bus. */
+  strain?: StrainLayout;
 }
 
 export interface SceneModel {
@@ -76,15 +81,21 @@ export function buildSceneModel(design: Design, level: LevelDef, energizedNodeId
       energized: isOn(it.id),
     };
   });
-  const conductors: SceneConductor[] = design.conductors.map((c) => ({
-    id: c.id,
-    points: c.points,
-    height: busHeight(c.kv, c.elevation),
-    phaseSpacing: clearanceClassFor(c.kv).rigidBusPhaseSpacingM,
-    kv: c.kv,
-    elevation: c.elevation,
-    energized: isOn(c.id),
-  }));
+  const conductors: SceneConductor[] = design.conductors.map((c) => {
+    const form = busConstructionOf(c, level);
+    const strain = form === 'strain' ? strainLayoutIn(design, c) : undefined;
+    return {
+      id: c.id,
+      points: c.points,
+      height: strain ? strain.attachHeight : busHeight(c.kv, c.elevation),
+      phaseSpacing: phaseSpacingOf({ kv: c.kv, construction: form === 'strain' ? 'strain' : undefined }),
+      kv: c.kv,
+      elevation: c.elevation,
+      energized: isOn(c.id),
+      form,
+      strain,
+    };
+  });
   const mastById = new Map(design.items.filter((i) => i.kind === 'mast').map((m) => [m.id, m]));
   const shieldWires = design.shieldWires.flatMap((sw) => {
     const a = mastById.get(sw.a);

@@ -3,6 +3,7 @@
  * and produces the pass/star result shown to the player.
  */
 import { CATALOG } from './catalog';
+import { segments, segRectDist } from './geometry';
 import { computeStation, type StationCalc } from './calc';
 import { analyzeElectrical, checkElectrical, type ElectricalFacts } from './checks/electrical';
 import { checkPhysical } from './checks/physical';
@@ -147,6 +148,15 @@ export function reviewDesign(design: Design, level: LevelDef, opts: { shieldingM
       case 'transformer_capacity':
         met = design.items.some((i) => i.kind === 'transformer') && !has('rating.xfmr.now') && !has('rating.xfmr.horizon');
         break;
+      case 'strain_span': {
+        // Every no-build area that a bus must cross is spanned by energized strain bus, and the strain bus is sound.
+        const areas = level.site.noBuild ?? [];
+        const crossing = (c: (typeof design.conductors)[number], nb: (typeof areas)[number]) => [...segments(c.points)].some(([a, b]) => segRectDist(a, b, nb) < 1e-6);
+        const strains = design.conductors.filter((c) => c.construction === 'strain' && live(topo.nodeOfConductor.get(c.id)));
+        met = areas.length > 0 && areas.every((nb) => strains.some((c) => crossing(c, nb))) && !has('strain.') && !has('site.nobuild');
+        if (!met && !strains.length) note = 'no energized strain bus yet';
+        break;
+      }
       case 'mobile_provision': {
         const pads = design.items.filter((i) => i.kind === 'mobile_pad');
         if (!loadsLive) note = loadsNote;

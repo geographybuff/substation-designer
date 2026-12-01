@@ -341,10 +341,40 @@ export const FINDING_HELP: Record<string, FindingHelpFn> = {
       what: `Nothing may be built in the ${area}: the site plan reserves it (a creek, an easement or similar).`,
       steps: it
         ? [`Drag ${itemLabel(it)} with Select / move until its outline is clear of the hatched ${area}.`, 'Buses attached to it follow; reroute any that still cross the area.']
-        : ['Select the bus and press Del (or use Erase).', `Redraw it around the ${area}, not across it.`],
-      guide: 'site-design',
+        : level.features.busChoice
+          ? [`Rigid bus needs supports all along it, and none may stand in the ${area}.`, 'Select the bus and set Construction to Strain bus in the Inspector, or redraw it with the Strain bus tool: it spans the area between dead-end structures outside it.', `Or redraw the bus around the ${area}.`]
+          : ['Select the bus and press Del (or use Erase).', `Redraw it around the ${area}, not across it.`],
+      guide: level.features.busChoice && !it ? 'strain-bus' : 'site-design',
     };
   },
+  'strain.structure': (f, { design }) => {
+    const it = byId(design, f.itemIds?.[0]);
+    const c = condById(design, f.conductorIds?.[0]);
+    return {
+      what: 'A strain bus hangs from dead-end structures: one near each end and an angle structure at every corner. Each needs clear, buildable ground inside the fence (section 4.12).',
+      steps: steps(
+        it && `Drag ${itemLabel(it)} away, or move the bus, so the structure's outline (drawn across the bus) is clear of it.`,
+        f.title.includes('no-build') && 'Shift the bus end or corner so the structure stands outside the hatched area; the span itself may cross it.',
+        f.title.includes('outside the fence') && 'Enlarge the fence, or end the bus farther inside the yard.',
+        c && c.points.length > 2 && 'Fewer corners mean fewer angle structures: straighten the run where you can.',
+        'Where the bus is short or has to weave between equipment, rigid bus is usually the better choice: select it and set Construction to Rigid bus.',
+      ),
+      itemIds: [...(f.itemIds ?? []), ...(f.conductorIds ?? [])],
+      guide: 'strain-bus',
+    };
+  },
+  'strain.short': (f) => ({
+    what: 'A strain bus hangs between two dead-end structures, each holding an insulator string. On a short run there is no room left for a span: it would be all hardware (section 4.12).',
+    steps: ['Select the bus and set Construction to Rigid bus in the Inspector.', 'Keep strain bus for long, straight spans, such as over ground where nothing may be built.'],
+    itemIds: f.conductorIds,
+    guide: 'strain-bus',
+  }),
+  'strain.tension': (f) => ({
+    what: 'A long strain span sags more. To keep its 50 % larger ground clearance it would have to be pulled tighter than the usual 13,350 N (3000 lb) limit, which overloads the conductor and structures (section 4.12.1.7).',
+    steps: ['Add a corner (an angle structure) part way along the span with the Strain bus tool, or split the run into two buses that meet at a dead-end.', 'Or carry this stretch on rigid bus with supports.'],
+    itemIds: f.conductorIds,
+    guide: 'strain-bus',
+  }),
   'place.overlap': (f, { design }) => {
     let [a, b] = itemsOf(design, f.itemIds ?? []);
     if (b?.locked && a && !a.locked) [a, b] = [b, a];
@@ -1412,6 +1442,25 @@ export const OBJECTIVE_HELP: Partial<Record<ObjectiveKind, ObjectiveHelpFn>> = {
       side: 'hv',
       guide: 'transformers',
       itemIds: over.map((t) => t.id),
+    };
+  },
+  strain_span: (_o, { design, level, review }) => {
+    const area = level.site.noBuild?.[0]?.label ?? 'no-build area';
+    const strains = design.conductors.filter((c) => c.construction === 'strain');
+    const problems = findingsOf(review, 'strain.');
+    return {
+      what: `Nothing may be built in the ${area}, so rigid bus, which needs supports all along it, cannot cross it. Strain bus can: its conductors span from a dead-end structure on one side to one on the other (section 4.12).`,
+      steps: steps(
+        `Pick "Strain bus" (${hvText(level)}) in the toolbox and draw from the line terminal straight across the ${area} to the equipment on the far side.`,
+        'Its dead-end structures (crossed boxes across the bus) stand 1 m back from each end and at every corner: keep them outside the hatched area and clear of equipment.',
+        strains.length === 0 && 'Or select an existing bus and set Construction to Strain bus in the Inspector.',
+        problems.length > 0 && `Still to fix: ${titlesOf(problems)}.`,
+        'Use rigid bus everywhere else: compact bays need its closer phase spacing, and each strain structure costs money.',
+      ),
+      tool: 'strainbus',
+      side: 'hv',
+      guide: 'strain-bus',
+      itemIds: strains.map((c) => c.id),
     };
   },
   mobile_provision: (_o, { design, level }) => {

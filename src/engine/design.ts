@@ -270,11 +270,13 @@ export function deleteItems(design: Design, ids: readonly string[]): Design {
   };
 }
 
-export function addConductor(design: Design, points: Vec2[], kv: number, elevation: Conductor['elevation'] = 'low', size = DEFAULT_CONDUCTOR): Design {
+export function addConductor(design: Design, points: Vec2[], kv: number, elevation: Conductor['elevation'] = 'low', size = DEFAULT_CONDUCTOR, construction?: Conductor['construction']): Design {
   const pts = simplify(points);
   if (pts.length < 2) return design;
   const id = newId('B', design.conductors.map((c) => c.id));
-  return { ...design, conductors: [...design.conductors, { id, points: pts, kv, elevation, size }] };
+  // Strain bus is strung high between dead-end structures (§4.12).
+  const c: Conductor = construction === 'strain' ? { id, points: pts, kv, elevation: 'high', size, construction } : { id, points: pts, kv, elevation, size };
+  return { ...design, conductors: [...design.conductors, c] };
 }
 
 export function updateConductor(design: Design, id: string, patch: Partial<Conductor>): Design {

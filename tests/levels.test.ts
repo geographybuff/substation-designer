@@ -74,7 +74,8 @@ describe('campaign tutorials', () => {
         if (st.until?.startsWith('objective:')) expect(level.objectives.map((o) => o.kind), `${level.id} ${st.id}`).toContain(st.until.slice(10));
         else if (st.until) expect(Object.keys(TUTORIAL_CONDITIONS), `${level.id} ${st.id}`).toContain(st.until);
         if (st.objective) expect(level.objectives.map((o) => o.kind), `${level.id} ${st.id}`).toContain(st.objective);
-        if (st.highlightTool && !['bus', 'fence'].includes(st.highlightTool)) expect(level.tools, `${level.id} ${st.id}`).toContain(st.highlightTool);
+        if (st.highlightTool && !['bus', 'highbus', 'strainbus', 'fence', 'shieldwire'].includes(st.highlightTool)) expect(level.tools, `${level.id} ${st.id}`).toContain(st.highlightTool);
+        if (st.highlightTool === 'strainbus') expect(level.features.busChoice, `${level.id} ${st.id}: Strain bus is only in projects with the bus choice`).toBe(true);
       }
     }
     expect(CAMPAIGN.filter((l) => l.tutorial?.length).length).toBe(CAMPAIGN.length);
@@ -94,7 +95,7 @@ describe('tutorial toolbox highlights', () => {
     for (const level of CAMPAIGN) {
       for (const st of level.tutorial ?? []) {
         if (!st.highlightTool) continue;
-        const kvs = st.highlightTool === 'bus' || st.highlightTool === 'highbus' ? [level.system.hvKV, level.system.lvKV].filter((v) => v !== undefined) : st.highlightTool in { fence: 1, shieldwire: 1 } ? [0] : voltagesFor(st.highlightTool as never, level);
+        const kvs = ['bus', 'highbus', 'strainbus'].includes(st.highlightTool) ? [level.system.hvKV, level.system.lvKV].filter((v) => v !== undefined) : st.highlightTool in { fence: 1, shieldwire: 1 } ? [0] : voltagesFor(st.highlightTool as never, level);
         if (kvs.length > 1) expect(st.highlightSide, `${level.id} ${st.id}: ${st.highlightTool} comes at ${kvs.join(' and ')} kV`).toBeDefined();
       }
     }
