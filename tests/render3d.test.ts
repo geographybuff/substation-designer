@@ -9,7 +9,11 @@ import type { PlacedItem, Rotation } from '../src/engine/types';
 import { applyPreset, DEFAULT_GRAPHICS, PRESETS } from '../src/settings/graphics';
 import { buildScene } from '../src/render3d/build';
 import { needsNewRenderer, renderConfig, sceneKey, type RenderConfig } from '../src/render3d/config';
-import { buildChains, offsetPolyline, type PortRef } from '../src/render3d/conductors';
+import { buildChains, chooseForms, jumperMaxM, jumperSagM, jumperTautLimitM, junctionClearance, junctionZones, MIN_GAP, offsetPolyline, planSupports, PORT_INSET, type Chain, type PortRef } from '../src/render3d/conductors';
+import { CAMPAIGN } from '../src/levels';
+import { SOLUTIONS } from '../src/levels/solutions';
+import { setSiteAltitude } from '../src/engine/site';
+import { scenario } from './dev/scenarios';
 import { itemMatrix, localDirToPlan, localToPlan } from '../src/render3d/coords';
 import { ResourceLibrary } from '../src/render3d/library';
 import { SHOWCASE_LEVEL, showcaseDesign } from '../src/render3d/showcase';
@@ -163,7 +167,7 @@ describe('conductors', () => {
 
   it('draws a junction the same way whatever order its buses were drawn in', () => {
     // A four-way junction at (10, 10): the vertical run is longer, so it is the main run.
-    const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false });
+    const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false, form: 'auto' as const });
     const layouts = {
       verticalThrough: [c('V', [10, 0], [10, 20]), c('W', [4, 10], [10, 10]), c('E', [10, 10], [14, 10])],
       horizontalThrough: [c('H', [4, 10], [14, 10]), c('N', [10, 0], [10, 10]), c('S', [10, 10], [10, 20])],
@@ -182,6 +186,113 @@ describe('conductors', () => {
     expect(shape(layouts.horizontalThrough)).toEqual(ref);
     expect(shape(layouts.cornerAndTaps)).toEqual(ref);
   });
+});
+
+describe('bus supports', () => {
+  const portsOf = (model: ReturnType<typeof buildSceneModel>): PortRef[] =>
+    model.items.flatMap((it) => footprintOf(it).ports.map((p) => ({ itemId: it.id, portId: p.id, pos: localToPlan(it, p.local.x, p.local.y), dir: localDirToPlan(it.rot, p.dir.x, p.dir.y), terminals: null })));
+  const c = (id: string, ...pts: Array<[number, number]>) => ({ id, points: pts.map(([x, y]) => ({ x, y })), height: 4, phaseSpacing: 0.6, kv: 12.47, elevation: 'low' as const, energized: false, form: 'auto' as const });
+  const runLen = (ch: Chain) => ch.pts.reduce((l, p, i) => (i ? l + Math.hypot(p.x - ch.pts[i - 1]!.x, p.y - ch.pts[i - 1]!.y) : 0), 0);
+
+  it('frame a four-way junction symmetrically on the run above and the run beneath', () => {
+    const chains = buildChains({ conductors: [c('V', [10, 0], [10, 20]), c('W', [4, 10], [10, 10]), c('E', [10, 10], [17, 10])] }, []);
+    const sup = planSupports(chains);
+    const d = junctionClearance(0.6);
+    for (const [idx, ch] of chains.entries()) {
+      const pts = sup.filter((s) => s.chain === idx).map((s) => s.pts3[1]!);
+      const dists = pts.map((p) => Math.hypot(p.x - 10, p.y - 10));
+      const near = dists.filter((x) => x < d + 0.5).sort((a, b) => a - b);
+      expect(near, `run ${ch.owners.join('+')}`).toHaveLength(2);
+      expect(near[0]).toBeCloseTo(d, 6);
+      expect(near[1]).toBeCloseTo(d, 6);
+      // One on each side of the junction.
+      const sides = pts.filter((_, i) => dists[i]! < d + 0.5).map((p) => Math.sign(p.x - 10 + p.y - 10));
+      expect(new Set(sides).size).toBe(2);
+    }
+  });
+
+  it('never leave a bus between two pieces of equipment floating, however short', () => {
+    const ports: PortRef[] = [
+      { itemId: 'T1', portId: 'lv', pos: { x: 20, y: 21 }, dir: { x: 1, y: 0 }, terminals: null },
+      { itemId: 'RG1', portId: 'a', pos: { x: 22, y: 21 }, dir: { x: -1, y: 0 }, terminals: null },
+    ];
+    const chains = buildChains({ conductors: [c('L1', [20, 21], [22, 21])] }, ports);
+    expect([chains[0]!.start.t, chains[0]!.end.t]).toEqual(['port', 'port']);
+    const sup = planSupports(chains);
+    expect(sup.length).toBeGreaterThanOrEqual(1);
+    // A longer one gets a support just behind each terminal.
+    const ports2 = [ports[0]!, { ...ports[1]!, pos: { x: 25, y: 21 } }];
+    const sup2 = planSupports(buildChains({ conductors: [c('L1', [20, 21], [25, 21])] }, ports2)).map((s) => s.pts3[1]!.x).sort((a, b) => a - b);
+    expect(sup2[0]).toBeCloseTo(20 + PORT_INSET, 6);
+    expect(sup2[sup2.length - 1]).toBeCloseTo(25 - PORT_INSET, 6);
+  });
+
+  it('hang a short straight run between two terminals as a taut jumper, and keep everything else rigid', () => {
+    const ports = (xs: number[]): PortRef[] => xs.map((x, i) => ({ itemId: `D${i}`, portId: 'a', pos: { x, y: 10 }, dir: { x: i % 2 ? -1 : 1, y: 0 }, terminals: null }));
+    const form = (conds: ReturnType<typeof c>[], pr: PortRef[]) => chooseForms(buildChains({ conductors: conds }, pr));
+    // 2 m between a switch and a recloser: a jumper.
+    expect(form([c('A', [10, 10], [12, 10])], ports([10, 12]))).toEqual(['jumper']);
+    // Too long to hang without supports at 12.47 kV.
+    expect(form([c('A', [10, 10], [16, 10])], ports([10, 16]))).toEqual(['rigid']);
+    // A corner needs a support.
+    expect(form([c('A', [10, 10], [12, 10], [12, 12])], [...ports([10]), { itemId: 'X', portId: 'b', pos: { x: 12, y: 12 }, dir: { x: 0, y: -1 }, terminals: null }])).toEqual(['rigid']);
+    // A free end has nothing to hang from.
+    expect(form([c('A', [10, 10], [12, 10])], ports([10]))).toEqual(['rigid']);
+    // Something taps it on the way: rigid, so the tap has a bus to connect to.
+    const tapped = form([c('A', [10, 10], [13, 10]), c('T', [11.5, 10], [11.5, 6])], ports([10, 13]));
+    expect(tapped[0]).toBe('rigid');
+    // Built rigid by the player (projects with the bus choice): stays rigid.
+    expect(chooseForms(buildChains({ conductors: [{ ...c('A', [10, 10], [12, 10]), form: 'rigid' as const }] }, ports([10, 12])))).toEqual(['rigid']);
+  });
+
+  it('never let a jumper sag enough for its phases to swing into the Table 4-7 clearance', () => {
+    for (const kv of [12.47, 24.9, 34.5, 69, 115, 138, 161]) expect(jumperSagM(jumperMaxM(kv)), `${kv} kV`).toBeLessThanOrEqual(jumperTautLimitM(kv));
+  });
+
+  const designs: Array<[string, () => { design: Parameters<typeof buildSceneModel>[0]; level: Parameters<typeof buildSceneModel>[1] }]> = [
+    ...CAMPAIGN.map((l) => [`solution ${l.id}`, () => (setSiteAltitude(l.site.altitudeM), { design: SOLUTIONS[l.id]!(), level: l })] as [string, () => never]),
+    ...['vthrough', 'hthrough', 'corner', 'sideentry'].map((v) => [`scenario ${v}`, () => scenario(v)] as [string, () => never]),
+    ['sample design', () => ({ design: sampleDesign(), level: SAMPLE_LEVEL })],
+  ];
+  for (const [name, make] of designs) {
+    it(`hold up every bus run in the ${name}`, () => {
+      const { design, level } = make();
+      const model = buildSceneModel(design, level);
+      const chains = buildChains(model, portsOf(model));
+      const forms = chooseForms(chains);
+      const sup = planSupports(chains, undefined, forms);
+      const zones = junctionZones(chains);
+      chains.forEach((ch, idx) => {
+        const mine = sup.filter((s) => s.chain === idx).map((s) => s.s).sort((a, b) => a - b);
+        const L = runLen(ch);
+        const label = `${ch.owners.join('+')} (${L.toFixed(1)} m)`;
+        if (forms[idx] === 'jumper') {
+          // A jumper hangs between what holds it: no supports, short and taut.
+          expect(mine, label).toEqual([]);
+          expect([ch.start.t, ch.end.t], label).not.toContain('free');
+          expect(L, label).toBeLessThanOrEqual(jumperMaxM(ch.kv) + 1e-9);
+          return;
+        }
+        const blocked = (s: number) => zones[idx]!.all.some((k) => Math.abs(s - k.s) < k.d);
+        // Only a short link between two other runs may rely on its risers alone.
+        if (!(ch.start.t === 'tee' && ch.end.t === 'tee')) expect(mine.length, label).toBeGreaterThan(0);
+        // No span over 6 m, unless junction clearances leave nowhere in it for a post to stand.
+        for (let i = 0; i + 1 < mine.length; i++) {
+          if (mine[i + 1]! - mine[i]! <= 6 + 1e-6) continue;
+          for (let s = mine[i]! + 0.5; s < mine[i + 1]! - 0.5; s += 0.1) expect(blocked(s), `${label}: span ${mine[i]!.toFixed(2)}–${mine[i + 1]!.toFixed(2)} could take a post at ${s.toFixed(2)}`).toBe(true);
+        }
+        // A bus ending at equipment has a post just behind that end (or one post mid-way on a bus of up to
+        // 3 m between two devices, or a junction post within MIN_GAP), unless a junction there leaves no room.
+        const reach = ch.start.t === 'port' && ch.end.t === 'port' && L <= 3 + 1e-6 ? L / 2 + 1e-6 : PORT_INSET + MIN_GAP;
+        if (ch.start.t === 'port' && !blocked(PORT_INSET / 2)) expect(mine[0]!, label).toBeLessThanOrEqual(reach);
+        if (ch.end.t === 'port' && !blocked(L - PORT_INSET / 2)) expect(L - mine[mine.length - 1]!, label).toBeLessThanOrEqual(reach);
+        // No post inside a junction clearance, except at a corner or free end, or as a run's only post (behind a device terminal).
+        const corner = (s: number) => sup.some((p) => p.chain === idx && Math.abs(p.s - s) < 1e-6) && ch.pts.some((_, i) => i > 0 && i < ch.pts.length - 1 && Math.abs(runLen({ ...ch, pts: ch.pts.slice(0, i + 1) }) - s) < 1e-6);
+        const freeEnd = (s: number) => (ch.start.t === 'free' && s < 1e-6) || (ch.end.t === 'free' && s > L - 1e-6);
+        if (mine.length > 1) for (const s of mine) if (!corner(s) && !freeEnd(s)) expect(zones[idx]!.all.some((k) => Math.abs(s - k.s) < k.d - 1e-6), `${label}: post at ${s.toFixed(2)} inside a junction clearance`).toBe(false);
+      });
+    });
+  }
 });
 
 describe('buildScene (DOM-free paths)', () => {

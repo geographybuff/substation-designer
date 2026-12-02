@@ -9,6 +9,7 @@ import { ALTITUDE_CITES, currentSiteFactor, isHighAltitude, siteAltitudeM } from
 import { itemLabel } from '../items';
 import type { Topology } from '../topology';
 import type { Design, Finding, LevelDef } from '../types';
+import { strainConductorAmpacityA, strainConductorName } from '../strainBus';
 
 let seq = 0;
 const fid = (check: string) => `${check}#${++seq}`;
@@ -114,7 +115,9 @@ export function checkRatings(design: Design, level: LevelDef, topo: Topology, ca
     const n = topo.nodeOfConductor.get(c.id);
     if (!n) continue;
     const amps = calc.nodeCurrentA.get(n) ?? 0;
-    const size = CONDUCTOR_SIZES.find((s) => s.key === c.size) ?? CONDUCTOR_SIZES[0]!;
+    const pipe = CONDUCTOR_SIZES.find((s) => s.key === c.size) ?? CONDUCTOR_SIZES[0]!;
+    // Strain bus is the stranded conductor strung for its voltage class.
+    const size = c.construction === 'strain' ? { label: strainConductorName(c.kv), ampacityA: strainConductorAmpacityA(c.kv) } : pipe;
     const ampacity = size.ampacityA * currentSiteFactor('bus');
     if (amps > ampacity) {
       out.push({ id: fid('rating.bus'), checkId: 'rating.bus', severity: 'major', category: 'ratings', title: 'Bus conductor too small', detail: `About ${Math.round(amps)} A flows here; ${size.label} is good for ${Math.round(ampacity)} A${isHighAltitude() ? ' at this altitude (Table 4-10)' : ''}.`, conductorIds: [c.id], cite: [{ page: 160, section: '4.10.4' }, ...(isHighAltitude() ? [ALTITUDE_CITES.bus] : [])] });

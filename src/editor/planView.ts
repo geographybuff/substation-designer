@@ -14,6 +14,7 @@ import { effectivePixelRatio, frameIntervalMs, type GraphicsSettings } from '../
 import type { Overlays } from '../app/store';
 import { drawItem } from './drawItems';
 import { kvColor, THEME } from './theme';
+import { phaseSpacingOf, strainAnchors, strainLayout, strainLayoutIn, type StrainLayout } from '../engine/strainBus';
 
 export interface Ghost {
   kind: ItemKind;
@@ -34,7 +35,7 @@ export interface PlanState {
   hoverPort: WorldPort | null;
   overlays: Overlays;
   ghost: Ghost | null;
-  busDraft: { points: Vec2[]; cursor: Vec2; kv: number; elevation: 'low' | 'high'; horizontalFirst: boolean } | null;
+  busDraft: { points: Vec2[]; cursor: Vec2; kv: number; elevation: 'low' | 'high'; construction?: 'strain'; horizontalFirst: boolean } | null;
   fenceDraft: Rect | null;
   shieldDraft: { from: Vec2; cursor: Vec2 } | null;
   cursor: Vec2 | null;
@@ -280,7 +281,10 @@ export class PlanView {
     }
 
     // Conductors.
-    for (const c of design.conductors) this.drawConductor(c.points, c.kv, c.elevation, s.selection.has(c.id) ? 'sel' : s.hover === c.id ? 'hover' : null);
+    for (const c of design.conductors) {
+      const strain = c.construction === 'strain' && level.features.busChoice ? strainLayoutIn(design, c) : undefined;
+      this.drawConductor(c.points, c.kv, c.elevation, s.selection.has(c.id) ? 'sel' : s.hover === c.id ? 'hover' : null, 1, strain);
+    }
     this.drawJunctions(design);
 
     // Items.
@@ -535,9 +539,9 @@ export class PlanView {
     return Math.max(1.4, Math.min(3, this.cam.scale * 0.09)) / this.cam.scale;
   }
 
-  private drawConductor(points: readonly Vec2[], kv: number, elevation: 'low' | 'high', mark: 'sel' | 'hover' | null, alpha = 1): void {
+  private drawConductor(points: readonly Vec2[], kv: number, elevation: 'low' | 'high', mark: 'sel' | 'hover' | null, alpha = 1, strain?: StrainLayout): void {
     const ctx = this.ctx;
-    const s = clearanceClassFor(kv).rigidBusPhaseSpacingM;
+    const s = phaseSpacingOf({ kv, construction: strain ? 'strain' : undefined });
     const color = kvColor(kv);
     ctx.globalAlpha = alpha;
     if (mark) {
@@ -563,11 +567,28 @@ export class PlanView {
     ctx.lineWidth = this.conductorWidth();
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'miter';
-    // Phase conductors with mitred corners (the same geometry as the 3D view).
+    // Phase conductors with mitred corners (the same geometry as the 3D view); strain bus is drawn as
+    // finer, broken lines (flexible conductor) with its dead-end structures across it.
+    if (strain) ctx.setLineDash([0.5, 0.25]);
     for (const off of [-s, 0, s]) {
       ctx.beginPath();
       offsetPolyline(points, false, off).forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
       ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    if (strain) {
+      ctx.strokeStyle = THEME.text;
+      ctx.lineWidth = this.conductorWidth() * 1.2;
+      for (const st of strain.structures) {
+        const r = st.rect;
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        ctx.beginPath();
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x + r.w, r.y + r.h);
+        ctx.moveTo(r.x + r.w, r.y);
+        ctx.lineTo(r.x, r.y + r.h);
+        ctx.stroke();
+      }
     }
     // Animated flow dashes along the centre phase.
     const st = this.state;
@@ -588,7 +609,7 @@ export class PlanView {
       const mid = points[Math.floor(points.length / 2)]!;
       ctx.font = `${9 / this.cam.scale}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(`high ${busHeight(kv, 'high')} m`, mid.x, mid.y - s - 6 / this.cam.scale);
+      ctx.fillText(strain ? `strain bus ${strain.attachHeight} m, sags to ${strain.lowestHeight.toFixed(1)} m` : `high ${busHeight(kv, 'high')} m`, mid.x, mid.y - s - 6 / this.cam.scale);
     }
     ctx.globalAlpha = 1;
   }
@@ -618,7 +639,9 @@ export class PlanView {
       if (Math.abs(a.x - b.x) > 1e-9 && Math.abs(a.y - b.y) > 1e-9) pts.push(d.horizontalFirst ? { x: b.x, y: a.y } : { x: a.x, y: b.y });
       pts.push(b);
     }
-    if (pts.length >= 2) this.drawConductor(pts, d.kv, d.elevation, null, 0.6);
+    const design = this.state?.design;
+    const strain = d.construction === 'strain' && pts.length >= 2 && design ? strainLayout({ points: pts, kv: d.kv }, strainAnchors(design, { id: '' })) : undefined;
+    if (pts.length >= 2) this.drawConductor(pts, d.kv, d.elevation, null, 0.6, strain);
     const ctx = this.ctx;
     ctx.fillStyle = kvColor(d.kv);
     for (const p of d.points) {

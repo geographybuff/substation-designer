@@ -12,6 +12,7 @@ import type { DesignReview } from '../../engine/review';
 import type { Design, GroundConductorSize, LevelDef, PlacedItem, PropValue, Side, SurfacingMaterial } from '../../engine/types';
 import { kvColor } from '../../editor/theme';
 import { commit, store } from '../store';
+import { busConstructionOf, STRAIN, strainConductorName, strainLayoutIn } from '../../engine/strainBus';
 
 export const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
@@ -245,20 +246,68 @@ function ItemInspector({ item, design, level, review }: { item: PlacedItem; desi
   );
 }
 
-function ConductorInspector({ id, design, review }: { id: string; design: Design; review: DesignReview | null }) {
+function ConductorInspector({ id, design, level, review }: { id: string; design: Design; level: LevelDef; review: DesignReview | null }) {
   const c = design.conductors.find((x) => x.id === id)!;
   const vc = clearanceClassFor(c.kv);
   const node = review?.topo.nodeOfConductor.get(c.id);
   const amps = node ? review?.calc.nodeCurrentA.get(node) : undefined;
+  const form = busConstructionOf(c, level);
+  const strain = form === 'strain' ? strainLayoutIn(design, c) : null;
+  const f = form === 'strain' ? STRAIN.clearanceFactor : 1;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
   return (
     <div data-testid="inspector-conductor">
       <div style={{ display: 'flex', alignItems: 'center', gap: '.5em' }}>
-        <h3 style={{ margin: 0, flex: 1 }}>Rigid bus</h3>
+        <h3 style={{ margin: 0, flex: 1 }}>{form === 'strain' ? 'Strain bus' : form === 'rigid' ? 'Rigid bus' : 'Bus'}</h3>
         <span class="kv-chip" style={{ background: kvColor(c.kv) }}>
           {c.kv} kV
         </span>
       </div>
-      <div class="field">
+      {form === 'auto' && <div class="help">Built as aluminum tube on supports, or, for a short straight connection between two pieces of equipment, as a taut flexible jumper (see the 3D view).</div>}
+      {form !== 'auto' && (
+        <div class="field">
+          <label>Construction</label>
+          <select
+            value={form}
+            onChange={(e) => {
+              const v = (e.target as HTMLSelectElement).value;
+              commit(updateConductor(design, c.id, v === 'strain' ? { construction: 'strain', elevation: 'high' } : { construction: 'rigid' }));
+            }}
+            data-testid="bus-construction"
+          >
+            <option value="rigid">Rigid bus (tube on post insulators, §4.11)</option>
+            <option value="strain">Strain bus (stranded, between dead-end structures, §4.12)</option>
+          </select>
+          <div class="help">
+            {form === 'strain'
+              ? 'Spans need nothing on the ground beneath them, but every end and corner needs a dead-end structure, and phase spacing and clearances grow 50 % (§4.9).'
+              : 'Compact and easy to maintain (§4.2.4); needs a support at least every 6 m along its length.'}
+          </div>
+        </div>
+      )}
+      {strain && (
+        <>
+          <div class="metric">
+            <span>Structures (dead-end / angle)</span>
+            <b>
+              {strain.structures.filter((x) => x.kind === 'dead-end').length} / {strain.structures.filter((x) => x.kind === 'angle').length}
+            </b>
+          </div>
+          <div class="metric">
+            <span>Strung at / lowest sag</span>
+            <b>
+              {strain.attachHeight} / {strain.lowestHeight.toFixed(1)} m
+            </b>
+          </div>
+          <div class="metric">
+            <span>Longest span, tension</span>
+            <b>
+              {Math.max(0, ...strain.spans.map((x) => x.length)).toFixed(1)} m, {(Math.max(0, ...strain.spans.map((x) => x.tensionN)) / 1000).toFixed(1)} kN (max {(STRAIN.maxTensionN / 1000).toFixed(2)})
+            </b>
+          </div>
+        </>
+      )}
+      <div class="field" style={{ display: strain ? 'none' : undefined }}>
         <label>Elevation</label>
         <select value={c.elevation} onChange={(e) => commit(updateConductor(design, c.id, { elevation: (e.target as HTMLSelectElement).value as 'low' | 'high' }))}>
           <option value="low">Low profile ({busHeight(c.kv, 'low')} m)</option>
@@ -266,7 +315,13 @@ function ConductorInspector({ id, design, review }: { id: string; design: Design
         </select>
         <div class="help">High buses can pass over equipment and keep removal routes open (§4.2.6), but need taller structures.</div>
       </div>
-      <div class="field">
+      {strain && (
+        <div class="metric">
+          <span>Conductor (stranded, §4.10.3)</span>
+          <b>{strainConductorName(c.kv)}</b>
+        </div>
+      )}
+      <div class="field" style={{ display: strain ? 'none' : undefined }}>
         <label>Conductor</label>
         <select value={c.size} onChange={(e) => commit(updateConductor(design, c.id, { size: (e.target as HTMLSelectElement).value }))}>
           {CONDUCTOR_SIZES.map((s) => (
@@ -281,13 +336,13 @@ function ConductorInspector({ id, design, review }: { id: string; design: Design
         <b>{polylineLength(c.points).toFixed(1)} m</b>
       </div>
       <div class="metric">
-        <span>Phase spacing (Table 4-7)</span>
-        <b>{vc.rigidBusPhaseSpacingM} m</b>
+        <span>Phase spacing (Table 4-7{f > 1 ? ' +50 %' : ''})</span>
+        <b>{r2(vc.rigidBusPhaseSpacingM * f)} m</b>
       </div>
       <div class="metric">
         <span>Min. phase-to-phase / to ground</span>
         <b>
-          {vc.minMetalToMetalM} / {vc.minToGroundedPartsM} m
+          {r2(vc.minMetalToMetalM * f)} / {r2(vc.minToGroundedPartsM * f)} m
         </b>
       </div>
       {amps !== undefined && (
@@ -298,7 +353,7 @@ function ConductorInspector({ id, design, review }: { id: string; design: Design
       )}
       <div class="metric">
         <span>Cost (estimate)</span>
-        <b>{money(conductorCost(c))}</b>
+        <b>{money(conductorCost(c, design))}</b>
       </div>
       <div style={{ marginTop: '.6em' }}>
         <button
@@ -476,7 +531,7 @@ export function Inspector({ design, level, review, selection }: { design: Design
     const id = selection[0]!;
     const item = design.items.find((i) => i.id === id);
     if (item) return <ItemInspector item={item} design={design} level={level} review={review} />;
-    if (design.conductors.some((c) => c.id === id)) return <ConductorInspector id={id} design={design} review={review} />;
+    if (design.conductors.some((c) => c.id === id)) return <ConductorInspector id={id} design={design} level={level} review={review} />;
     const sw = design.shieldWires.find((s) => s.id === id);
     if (sw)
       return (

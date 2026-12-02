@@ -10,6 +10,7 @@ import { ALTITUDE_CITES, clearanceClassFor } from '../engine/site';
 import { EVENT_ASSUMPTIONS, RATES } from '../engine/reliability';
 import { SCHEMES } from '../engine/schemes';
 import { FIXED_ANGLE, SHIELD_WIRE_LINE_EXTENSION_M, SHIELD_WIRE_MAX_TENSION_N } from '../engine/lightning';
+import { STRAIN, STRAIN_CITES } from '../engine/strainBus';
 
 export type Block =
   | { p: string }
@@ -145,6 +146,29 @@ export const BASE_ARTICLES: GuideArticle[] = [
       { h: 'Rolling sphere method' },
       { p: 'An imaginary sphere is rolled over the substation, resting on masts, shield wires and other grounded shielding. Equipment that stays below the sphere’s surface is protected. The sphere radius is the strike distance R = 8·K·Is^0.65 metres (26.25·K·Is^0.65 ft), where Is = 2.2·BIL/Zs is the allowable stroke current in kA and K is 1.2 for masts and 1.0 for wires or the ground plane.' },
       { note: 'The rolling-sphere option in the game needs a conductor surge impedance Zs, which the bulletin does not tabulate; the game assumes 350 Ω.' },
+    ],
+  },
+  {
+    id: 'strain-bus',
+    title: 'Rigid bus or strain bus',
+    category: 'Layout',
+    cites: [STRAIN_CITES.bus, STRAIN_CITES.clearance, { page: 120, section: '4.2.4' }, { page: 169, section: '4.11.2.8' }],
+    tags: ['rigid bus', 'strain bus', 'flexible', 'jumper', 'catenary'],
+    body: [
+      { p: 'Station bus is built two ways. Rigid bus is aluminum tube on station post insulators (section 4.11); most new substations use low-profile structures and rigid bus, which are easy to operate and maintain (section 4.2.4). Strain bus is stranded copper, aluminum or ACSR pulled taut between dead-end structures on suspension insulator strings (section 4.12).' },
+      { h: 'Strain bus' },
+      {
+        list: [
+          'Spans are straight from structure to structure: every end needs a dead-end structure and every corner an angle structure. They are large, cost money, take ground and can block equipment removal and future expansion (section 4.12.1.2).',
+          'Flexible conductors swing, so Table 4-7 phase spacing, metal-to-metal and ground clearances grow by at least 50 % (section 4.9).',
+          `Tension is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (section 4.12.1.7). A longer span sags more; past a point it cannot keep its ground clearance without more tension than that, and needs another structure.`,
+          'Connections from strain bus down to equipment are slack taps so they do not pull on the equipment (section 4.12.1.9).',
+          'The span itself needs nothing on the ground beneath it, so a strain bus can cross a road, a removal route or an easement where nothing may be built.',
+        ],
+      },
+      { h: 'Choosing' },
+      { p: 'Rigid bus suits compact bays, short runs and runs with corners: supports are small and phases stay close. Strain bus suits long, straight, high spans, especially over ground that must stay clear. Short connections from either kind to equipment bushings are flexible conductors anyway, so the bus is not captured between fixed points (section 4.11.2.8).' },
+      { note: 'In the early projects the game builds each bus for you: a short straight connection held at both ends hangs as a taut flexible jumper, everything else is rigid tube on supports. In Over the Easement you choose rigid or strain bus yourself.' },
     ],
   },
   {

@@ -23,7 +23,7 @@ Compact status notes so work can resume quickly (e.g. after a usage-limit reset)
   maintenance, communications (designProcess + civil-protection notes pending its final report).
 - **Editor** (`src/editor/`): Canvas2D `planView.ts` (render on demand, graphics settings), `controller.ts`
   (tools: select/place/bus/fence/shield wire/erase), `drawItems.ts`.
-- **Levels** (`src/levels/`): L1–L8 + sandbox in `campaign.ts`; `solutions.ts` holds a reference design per
+- **Levels** (`src/levels/`): L1–L9 + sandbox in `campaign.ts`; `solutions.ts` holds a reference design per
   level (tests assert each passes with 3 stars); `tutorial.ts` conditions. Masts in solutions came from a
   greedy coverage search (see git history of tests for the snippet).
 - **Content**: `src/content/guide.ts` (hand-written articles) + `fromData.ts` (generated from Guidance data).
@@ -33,6 +33,20 @@ Compact status notes so work can resume quickly (e.g. after a usage-limit reset)
   `ReviewPanel` and the tutorial card; `Editor.tsx` implements Show me (select + frame, pulse the toolbox entry,
   overlay). Gated by Settings → Show tips; not shown in the sandbox. `tests/help.test.ts` asserts coverage.
   Every campaign level has a tutorial; steps can wait on `objective:<kind>` (see `levels/tutorial.ts`).
+- **Bus construction** (unreleased): `Conductor.construction` ('rigid' | 'strain') is set only in projects with
+  `features.busChoice` (L9); elsewhere the 3D view decides (`busConstructionOf` → 'auto'). Auto: `chooseForms` in
+  `render3d/conductors.ts` hangs a run as a taut stranded jumper when it is one straight span held at both ends
+  (terminals or a bus above), untapped, ≤ `jumperMaxM(kv)` (4/6/8 m) and its sag ≤ `jumperTautLimitM` (wind swing
+  keeps Table 4-7 metal-to-metal); otherwise rigid tube on `planSupports`. Junction risers are flexible drop loops
+  everywhere. Strain bus: `engine/strainBus.ts` (pure: dead-end structures 1 m in from ends at equipment/bus, at free
+  ends and angle structures at corners; +50 % spacing and clearances §4.9; sag = wL²/8T, slack 2225 N, tightened only
+  as ground clearance needs, limit 13,350 N §4.12.1.7; shortest span = both strings + 2 m; cost by structures).
+  Checks in `checks/physical.ts` (`strain.structure`, `strain.short`, `strain.tension`; strain bus may cross no-build
+  areas, its structures may not; structures block removal routes). Objective `strain_span`. 3D in `render3d/strain.ts`.
+- **Bus supports** (unreleased): `planSupports` in `render3d/conductors.ts` (pure, tested over every solution):
+  a support just behind every bus end at a device terminal (two such on a bus up to ~3 m merge into one
+  mid-way), mirrored supports at `junctionClearance(otherSp)` on both sides of every junction on the upper and
+  the lower run, corners and free ends, then spans filled to ≤ 6 m outside junction keep-outs.
 - **Bus geometry** (0.4.0): phase lines use `offsetPolyline` (engine/geometry) in plan and 3D. 3D junctions
   (`render3d/conductors.ts`): runs are split where another run ends on them, the straightest pair at a junction
   is the main run, a second straight pair crosses beneath with one riser per phase, other branches tap; levels
@@ -40,6 +54,16 @@ Compact status notes so work can resume quickly (e.g. after a usage-limit reset)
   folding at a jog < 2 × phase spacing) and `conn.sideentry` (bus entering a terminal from the side);
   `alignPlacement` snaps equipment into line while placing/dragging, `alignItemToBus` is the one-click fix.
   Dev: `view3d-harness.html?scenario=/tests/dev/scenarios.ts&v=<name>` renders junction variants or `sol:<levelId>`.
+- **Audio** (unreleased): `src/audio/`. `dsp.ts` (pure DSP), `loudness.mjs` (+ `.d.mts`; BS.1770 momentary
+  loudness, limiter, `normalizeLoudness`; plain JS shared with the build script), `sounds.ts` (synthesized sounds
+  normalized per loudness category with bounded offsets; `equipmentHitS`, `arcTimeline`, `energizeTimeline` give
+  event times), `faults.ts` (which critical finding becomes an arc, node voltage, fault kA, clearing device),
+  `player.ts` (Web Audio; layers recorded clips aligned on each event with power-complementary gains `LAYER`),
+  `samples.ts` (reads `assets/audio/sounds.json`). Recorded clips: `assets/audio/recordings.yml` is the source of
+  truth (43 recordings from the user's Drive download, measured native mains frequency, verdicts, slots with
+  candidates), `scripts/build-audio.mjs <download-folder> [--system-hz 50|60]` builds `<slot>.ogg` + `sounds.json`
+  (deterministic; prefers native-frequency candidates, converts others), rules in `scripts/audio-manifest.mjs`.
+  The original downloads are not in the repo; see `assets/audio/README.md`.
 - **Desktop/release**: `electron/main.cjs` + `preload.cjs`, `electron-builder.yml` (NSIS with license page,
   portable, zip), `scripts/` (icon, prepare-build, verify-release, release-notes), `.github/workflows/`
   (`ci.yml`; `tag-release.yml`, run by hand, which calls `release.yml`; `release.yml` also runs on a pushed `v*` tag).
@@ -56,7 +80,7 @@ Compact status notes so work can resume quickly (e.g. after a usage-limit reset)
   tag-release workflow is on `main`.
 
 ## TODO (in priority order)
-1. Self-audit facts vs bulletin (continue the log below; Table 5-60 not yet re-read against page text); playtest all eight projects in the browser and the Windows build.
+1. Self-audit facts vs bulletin (continue the log below; Table 5-60 not yet re-read against page text); playtest all nine projects in the browser and the Windows build.
 2. Optional mechanics: the §4.9 arrester alternative to raising BIL at altitude (keep standard BIL when
    arresters protect the derated BIL with margin); breaker rated-maximum-voltage altitude factor.
 3. More levels if wanted: breaker-and-a-half at 230 kV; capacitor bank level (Ch. 5.6).

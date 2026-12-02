@@ -3,6 +3,7 @@
  * +y south (down on screen), heights (z) in metres above finished grade.
  */
 import type { Citation } from '../data/bulletin/types';
+import type { HelpDiagramId } from '../content/help';
 
 export interface Vec2 {
   x: number;
@@ -73,6 +74,13 @@ export interface PlacedItem {
 export type ConductorElevation = 'low' | 'high';
 
 /** A rigid bus run or jumper: an axis-aligned polyline on the 0.5 m grid. */
+/**
+ * How a bus is built: rigid aluminum tube on post insulators (§4.11), or stranded strain bus pulled
+ * taut between dead-end structures (§4.12). Projects without the choice leave it unset, and the 3D
+ * view picks rigid tube or flexible jumpers by itself (render3d/busForm.ts).
+ */
+export type BusConstruction = 'rigid' | 'strain';
+
 export interface Conductor {
   id: string;
   points: Vec2[];
@@ -81,6 +89,8 @@ export interface Conductor {
   elevation: ConductorElevation;
   /** Key into the conductor catalogue (e.g. aluminum pipe size). */
   size: string;
+  /** Set only in projects where the player chooses (`features.busChoice`); unset means rigid there. */
+  construction?: BusConstruction;
 }
 
 export type Side = 'N' | 'S' | 'E' | 'W';
@@ -212,7 +222,8 @@ export type ObjectiveKind =
   | 'arresters'
   | 'capacitor_kvar'
   | 'removal_path'
-  | 'clearances';
+  | 'clearances'
+  | 'strain_span';
 
 export interface Objective {
   id: string;
@@ -233,6 +244,13 @@ export interface TutorialStep {
   until?: string;
   /** Item kind to highlight in the toolbox. */
   highlightTool?: string;
+  /**
+   * Which voltage's entry to highlight when the tool comes at both of the level's voltages
+   * (required then; tests/tutorial.test.ts checks it). 'both' pulses every entry.
+   */
+  highlightSide?: 'hv' | 'lv' | 'both';
+  /** One-line diagram shown in the tutorial card (see HelpDiagram.tsx). */
+  diagram?: HelpDiagramId;
   /** Objective this step teaches: the tutorial card offers its "Show me" help. */
   objective?: ObjectiveKind;
 }
@@ -254,7 +272,11 @@ export interface LevelDef {
   /** Toolbox contents. */
   tools: ItemKind[];
   /** Whether the player may draw/adjust a fence, shield wires, ground grid. */
-  features: { fence: boolean; groundGrid: boolean; shieldWires: boolean; surfacing: boolean };
+  /**
+   * busChoice: the player chooses rigid or strain bus (a Strain bus tool and an Inspector choice).
+   * Without it there is one Bus tool and the 3D view decides how each bus is built.
+   */
+  features: { fence: boolean; groundGrid: boolean; shieldWires: boolean; surfacing: boolean; busChoice?: boolean };
   budget: number;
   objectives: Objective[];
   simYears: number;

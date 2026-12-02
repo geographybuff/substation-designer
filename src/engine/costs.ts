@@ -12,6 +12,7 @@ import { transformerTopRatingKVA } from './equipment';
 import { polylineLength } from './geometry';
 import { clearanceClassFor, isHighAltitude } from './site';
 import type { Conductor, Design, LevelDef, PlacedItem } from './types';
+import { strainCost, strainLayout, strainLayoutIn } from './strainBus';
 
 /** Price scale by voltage class (1.0 at 15 kV class). */
 export function voltageFactor(kv: number): number {
@@ -101,8 +102,13 @@ export function itemCost(it: PlacedItem): number {
   }
 }
 
-export function conductorCost(c: Conductor): number {
+/** A bus's game cost; strain bus is priced by its structures and stringing (needs the design to place them). */
+export function conductorCost(c: Conductor, design?: Design): number {
   const L = polylineLength(c.points);
+  if (c.construction === 'strain') {
+    const layout = design ? strainLayoutIn(design, c) : strainLayout(c, () => 'free');
+    return strainCost(layout, L, voltageFactor(c.kv));
+  }
   const size = CONDUCTOR_SIZES.findIndex((s) => s.key === c.size);
   const perM = (180 + 30 * Math.max(0, size)) * voltageFactor(c.kv) * (c.elevation === 'high' ? 1.8 : 1);
   return Math.round(L * perM);
@@ -130,7 +136,7 @@ export function designCost(design: Design, level: LevelDef): CostBreakdown {
     equipment += c;
   }
   let bus = 0;
-  for (const c of design.conductors) bus += conductorCost(c);
+  for (const c of design.conductors) bus += conductorCost(c, design);
   let fence = 0;
   let groundGrid = 0;
   let surfacing = 0;

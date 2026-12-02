@@ -141,6 +141,31 @@ export const SOLUTIONS: Record<string, () => Design> = {
       d.fence = { rect: { x: 0.5, y: 8, w: 39.5, h: 20 }, gate: { side: 'S', offset: 14, width: 6 } };
     }),
 
+  'l9-over-the-easement': () =>
+    withLevel('l9-over-the-easement', (d) => {
+      const HV = 69;
+      const LV = 12.47;
+      // First Light's arrangement east of the pipeline easement (x 9-21), fed across it by strain bus.
+      const X = 22;
+      d.items.push(
+        it('S1', 'switch', 5 + X, 15.5, HV, {}, 0, 'Primary disconnect'),
+        it('F1', 'fuse', 9.5 + X, 15.5, HV, { ampRating: 65, interruptingKA: 20 }, 0, 'T1 fuses'),
+        it('T1', 'transformer', 14 + X, 15.5, HV, { kva: 5000, cooling: 'OA/FA', lvKV: LV }, 0, 'T1'),
+      );
+      d.conductors.push(
+        { ...bus('H1', HV, [2.5, 18], [5 + X, 18]), elevation: 'high', construction: 'strain' },
+        bus('H2', HV, [7.5 + X, 18], [9.5 + X, 18]),
+        bus('H3', HV, [12 + X, 18], [14 + X, 18]),
+        bus('L1', LV, [20 + X, 18], [23 + X, 18]),
+        bus('LB', LV, [23 + X, 12], [23 + X, 24]),
+      );
+      const f1 = feederBay(1, 12, 'Feeder 1 — Pipeline Road', { busX: 23 + X, x0: 25 + X, bypass: false, recloser: { continuousA: 400, interruptingKA: 6 } });
+      const f2 = feederBay(2, 24, 'Feeder 2 — Forks Crossing', { busX: 23 + X, x0: 25 + X, bypass: false, recloser: { continuousA: 400, interruptingKA: 6 } });
+      d.items.push(...f1.items, ...f2.items);
+      d.conductors.push(...f1.conductors, ...f2.conductors);
+      d.fence = { rect: { x: 0.5, y: 8, w: 39.5 + X, h: 20 }, gate: { side: 'S', offset: 14 + X, width: 6 } };
+    }),
+
   'l2-keep-the-lights-on': () =>
     withLevel('l2-keep-the-lights-on', (d) => {
       const HV = 69;

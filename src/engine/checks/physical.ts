@@ -12,6 +12,7 @@ import { distToRectBoundary, offsetPolyline, pointInRect, rectContainsRect, rect
 import { footprintOf, itemLabel, itemPorts, itemRect } from '../items';
 import type { Topology } from '../topology';
 import type { Conductor, Design, Finding, LevelDef, PlacedItem, Rect, Vec2 } from '../types';
+import { clearanceFactorOf, lowestBusHeight, phaseSpacingOf, STRAIN, STRAIN_CITES, strainLayoutIn, strainMinSpan } from '../strainBus';
 
 /** Cosine between a terminal's outward direction and the bus leaving it from point p (-2 when the bus does not end at p). */
 function entryDot(c: Conductor, p: Vec2, dir: Vec2): number {
@@ -65,15 +66,13 @@ function itemKV(it: PlacedItem): number {
   return it.kv;
 }
 
-/** Conductor segment's outer-phase offset from its centerline. */
-const phaseOffset = (kv: number) => clearanceClassFor(kv).rigidBusPhaseSpacingM;
-
 /**
  * Plan-view envelope of a three-phase bus segment: the centreline inflated by
  * the phase spacing perpendicular to the run (outer phases sit at ±spacing).
+ * Strain bus phases are spaced 50 % wider (§4.9).
  */
-export function segmentEnvelope(a: Vec2, b: Vec2, kv: number): Rect {
-  const s = phaseOffset(kv);
+export function segmentEnvelope(a: Vec2, b: Vec2, kv: number, spacing = clearanceClassFor(kv).rigidBusPhaseSpacingM): Rect {
+  const s = spacing;
   const horizontal = Math.abs(a.y - b.y) < 1e-9;
   const x0 = Math.min(a.x, b.x);
   const y0 = Math.min(a.y, b.y);
@@ -83,7 +82,8 @@ export function segmentEnvelope(a: Vec2, b: Vec2, kv: number): Rect {
 }
 
 export function conductorEnvelopes(c: Conductor): Rect[] {
-  return [...segments(c.points)].map(([a, b]) => segmentEnvelope(a, b, c.kv));
+  const sp = phaseSpacingOf(c);
+  return [...segments(c.points)].map(([a, b]) => segmentEnvelope(a, b, c.kv, sp));
 }
 
 export function checkPhysical(design: Design, level: LevelDef, topo: Topology): Finding[] {
@@ -160,7 +160,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
     }
     for (const c of design.conductors) {
       if (c.points.length < 2) continue;
-      const h = busHeight(c.kv, c.elevation);
+      const h = lowestBusHeight(design, c);
       if (!c.points.every((p) => pointInRect(p, fence.rect))) {
         out.push({ id: fid('fence.outside'), checkId: 'fence.outside', severity: 'critical', category: 'safety', title: 'Bus runs outside the fence', detail: 'Keep station bus inside the fenced yard.', conductorIds: [c.id], at: c.points[0], cite: [VOLTAGE_CLASS_CITES.fence] });
         continue;
@@ -207,12 +207,15 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
       const A = conds[i]!;
       const B = conds[j]!;
       if (nodeOf(A.id) === nodeOf(B.id)) continue;
+      const mmA = clearanceClassFor(A.kv).minMetalToMetalM * clearanceFactorOf(A);
+      const mmB = clearanceClassFor(B.kv).minMetalToMetalM * clearanceFactorOf(B);
       if (A.elevation !== B.elevation) {
-        const vgap = Math.abs(busHeight(A.kv, A.elevation) - busHeight(B.kv, B.elevation));
-        const c = Math.max(clearanceClassFor(A.kv).minMetalToMetalM, clearanceClassFor(B.kv).minMetalToMetalM);
-        if (vgap >= c + 0.5) continue;
+        const hA = A.elevation === 'high' ? lowestBusHeight(design, A) : busHeight(A.kv, A.elevation);
+        const hB = B.elevation === 'high' ? lowestBusHeight(design, B) : busHeight(B.kv, B.elevation);
+        const vgap = Math.abs(hA - hB);
+        if (vgap >= Math.max(mmA, mmB) + 0.5) continue;
       }
-      const need = Math.max(clearanceClassFor(A.kv).minMetalToMetalM, clearanceClassFor(B.kv).minMetalToMetalM);
+      const need = Math.max(mmA, mmB);
       let dmin = Infinity;
       let at: Vec2 | undefined;
       const envA = conductorEnvelopes(A);
@@ -236,7 +239,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
           severity: 'critical',
           category: 'clearance',
           title: dmin < 1e-6 ? 'Buses of different circuits touch or cross' : 'Buses of different circuits are too close',
-          detail: `Outer phases are ${dmin.toFixed(2)} m apart; Table 4-7 minimum metal-to-metal clearance is ${need.toFixed(3)} m. Crossing buses must be at different elevations.`,
+          detail: `Outer phases are ${dmin.toFixed(2)} m apart; Table 4-7 minimum metal-to-metal clearance is ${need.toFixed(3)} m${A.construction === 'strain' || B.construction === 'strain' ? ' (50 % more for strain bus, §4.9)' : ''}. Crossing buses must be at different elevations.`,
           conductorIds: [A.id, B.id],
           at,
           cite: clearanceCites(),
@@ -252,7 +255,8 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
   for (const it of design.items) for (const p of itemPorts(it)) portsAt.set(pk(p.pos), { item: it, dir: p.dir });
   for (const c of conds) {
     const vc = clearanceClassFor(c.kv);
-    const sp = vc.rigidBusPhaseSpacingM;
+    const sp = phaseSpacingOf(c);
+    const mm = vc.minMetalToMetalM * clearanceFactorOf(c);
     const lines = [-1, 0, 1].map((k) => offsetPolyline(c.points, false, k * sp));
     let dmin = Infinity;
     let at: Vec2 | undefined;
@@ -269,7 +273,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
         }
       }
     }
-    if (dmin < vc.minMetalToMetalM - 1e-6) {
+    if (dmin < mm - 1e-6) {
       // Name the equipment at the nearer end: moving it is usually the fix.
       const ends = [c.points[0]!, c.points[c.points.length - 1]!]
         .map((p) => ({ p, port: portsAt.get(pk(p)) }))
@@ -282,7 +286,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
         severity: 'critical',
         category: 'clearance',
         title: `${c.kv} kV bus folds into itself at a tight jog${item ? ` near ${itemLabel(item)}` : ''}`,
-        detail: `This bus steps sideways by less than two phase spacings (${(2 * sp).toFixed(2)} m), so its phases come ${Math.max(0, dmin).toFixed(2)} m apart; Table 4-7 minimum metal-to-metal clearance is ${vc.minMetalToMetalM.toFixed(3)} m. Line the equipment up so the bus runs straight.`,
+        detail: `This bus steps sideways by less than two phase spacings (${(2 * sp).toFixed(2)} m), so its phases come ${Math.max(0, dmin).toFixed(2)} m apart; Table 4-7 minimum metal-to-metal clearance is ${mm.toFixed(3)} m. Line the equipment up so the bus runs straight.`,
         conductorIds: [c.id],
         itemIds: item ? [item.id] : undefined,
         at,
@@ -291,7 +295,8 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
     }
     // A bus should leave a terminal straight out; arriving from the side crosses the phase connections.
     // A branch off a bus that itself runs straight into the terminal (e.g. line-entrance arresters) is fine.
-    for (const end of [0, 1] as const) {
+    // A strain bus reaches equipment through a slack tap from its dead-end structure, so it may come from any side.
+    for (const end of c.construction === 'strain' ? [] : ([0, 1] as const)) {
       const p = end === 0 ? c.points[0]! : c.points[c.points.length - 1]!;
       const port = portsAt.get(pk(p));
       if (!port) continue;
@@ -316,8 +321,9 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
   // Conductors vs equipment of other nodes, and vs grounded structures.
   for (const c of conds) {
     const cn = nodeOf(c.id);
-    const ch = busHeight(c.kv, c.elevation);
+    const ch = lowestBusHeight(design, c);
     const vcC = clearanceClassFor(c.kv);
+    const f = clearanceFactorOf(c);
     for (const it of design.items) {
       const def = CATALOG[it.kind];
       const r = rects.get(it.id)!;
@@ -325,8 +331,8 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
       const sharesNode = fp.ports.some((p) => topo.nodeOfPort.get(`${it.id}:${p.id}`) === cn);
       if (def.grounded) {
         // Grounded structures: Table 4-7 minimum to grounded parts.
-        if (it.kind === 'mast' || ch < fp.height + vcC.minToGroundedPartsM) {
-          const need = vcC.minToGroundedPartsM;
+        if (it.kind === 'mast' || ch < fp.height + vcC.minToGroundedPartsM * f) {
+          const need = vcC.minToGroundedPartsM * f;
           let dmin = Infinity;
           for (const e of conductorEnvelopes(c)) dmin = Math.min(dmin, rectGap(e, r));
           if (dmin < need - 1e-6) {
@@ -336,7 +342,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
               severity: 'critical',
               category: 'clearance',
               title: `${c.kv} kV bus too close to ${CATALOG[it.kind].name.toLowerCase()}`,
-              detail: `Clearance to grounded parts is ${dmin.toFixed(2)} m; Table 4-7 requires ${vcC.minToGroundedPartsM.toFixed(3)} m at ${c.kv} kV.`,
+              detail: `Clearance to grounded parts is ${dmin.toFixed(2)} m; Table 4-7 requires ${need.toFixed(3)} m at ${c.kv} kV${f > 1 ? ' for strain bus (+50 %, §4.9)' : ''}.`,
               conductorIds: [c.id],
               itemIds: [it.id],
               cite: clearanceCites(),
@@ -347,7 +353,7 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
       }
       if (!def.live || sharesNode) continue;
       // High bus passing over lower equipment is fine with adequate vertical gap.
-      const metal = Math.max(vcC.minMetalToMetalM, clearanceClassFor(it.kv || c.kv).minMetalToMetalM);
+      const metal = Math.max(vcC.minMetalToMetalM, clearanceClassFor(it.kv || c.kv).minMetalToMetalM) * f;
       if (ch - fp.height >= metal + 0.5) continue;
       let dmin = Infinity;
       for (const e of conductorEnvelopes(c)) dmin = Math.min(dmin, rectGap(e, r));
@@ -369,14 +375,90 @@ export function checkPhysical(design: Design, level: LevelDef, topo: Topology): 
     if (!pointsInside(c.points, site)) {
       out.push({ id: fid('site.bounds'), checkId: 'site.bounds', severity: 'critical', category: 'site', title: 'Bus extends beyond the property', detail: 'Keep all construction on the site.', conductorIds: [c.id] });
     }
-    for (const nb of level.site.noBuild ?? []) {
-      if ([...segments(c.points)].some(([a, b]) => segRectDist(a, b, nb) < 1e-6)) {
-        out.push({ id: fid('site.nobuild'), checkId: 'site.nobuild', severity: 'critical', category: 'site', title: `Bus crosses a no-build area (${nb.label})`, detail: 'Route around the restricted area.', conductorIds: [c.id] });
+    // A strain bus may span a no-build area: only its structures stand on the ground (checked below).
+    if (c.construction !== 'strain') {
+      for (const nb of level.site.noBuild ?? []) {
+        if ([...segments(c.points)].some(([a, b]) => segRectDist(a, b, nb) < 1e-6)) {
+          out.push({
+            id: fid('site.nobuild'),
+            checkId: 'site.nobuild',
+            severity: 'critical',
+            category: 'site',
+            title: `Bus crosses a no-build area (${nb.label})`,
+            detail: level.features.busChoice
+              ? 'Rigid bus needs supports along its whole length, and none may stand here. Route around it, or span it with strain bus between dead-end structures outside the area (§4.12).'
+              : 'Route around the restricted area.',
+            conductorIds: [c.id],
+          });
+        }
       }
     }
   }
 
+  out.push(...checkStrainBus(design, level, rects, site));
   out.push(...checkRemovalPaths(design, level, rects));
+  return out;
+}
+
+/** Strain bus (§4.12): its dead-end structures need clear, buildable ground, and no span may need more than the tension limit. */
+function checkStrainBus(design: Design, level: LevelDef, rects: Map<string, Rect>, site: Rect): Finding[] {
+  const out: Finding[] = [];
+  for (const c of design.conductors) {
+    if (c.construction !== 'strain' || c.points.length < 2) continue;
+    const lay = strainLayoutIn(design, c);
+    const problems = new Map<string, { title: string; detail: string; itemIds?: string[]; at: Vec2 }>();
+    for (const st of lay.structures) {
+      const what = st.kind === 'angle' ? 'Angle structure' : 'Dead-end structure';
+      const hit = design.items.find((it) => rectsOverlap(rects.get(it.id)!, st.rect));
+      if (hit) problems.set(`on:${hit.id}`, { title: `${what} of the ${c.kv} kV strain bus stands on ${itemLabel(hit)}`, detail: 'Each end and each corner of a strain bus needs its own dead-end structure on clear ground. Move the equipment or the bus, or end the bus farther out.', itemIds: [hit.id], at: st.at });
+      for (const nb of level.site.noBuild ?? []) {
+        if (rectsOverlap(st.rect, nb)) problems.set(`nb:${nb.label}`, { title: `${what} of the ${c.kv} kV strain bus is in a no-build area (${nb.label})`, detail: 'The span may cross the area, but its structures must stand outside it.', at: st.at });
+      }
+      if (!rectContainsRect(site, st.rect)) problems.set('site', { title: `${what} of the ${c.kv} kV strain bus is off the property`, detail: 'Keep its structures on the site.', at: st.at });
+      else if (design.fence && !rectContainsRect(design.fence.rect, st.rect)) problems.set('fence', { title: `${what} of the ${c.kv} kV strain bus is outside the fence`, detail: 'The structures carry energized conductors: keep them inside the fenced yard.', at: st.at });
+    }
+    for (const pr of problems.values()) {
+      out.push({ id: fid('strain.structure'), checkId: 'strain.structure', severity: 'critical', category: 'site', title: pr.title, detail: pr.detail, conductorIds: [c.id], itemIds: pr.itemIds, at: pr.at, cite: [STRAIN_CITES.structures] });
+    }
+    // Structures of different strain buses cannot share ground.
+    for (const o of design.conductors) {
+      if (o === c || o.construction !== 'strain' || o.id < c.id || o.points.length < 2) continue;
+      const other = strainLayoutIn(design, o);
+      const clash = lay.structures.find((a) => other.structures.some((b) => rectsOverlap(a.rect, b.rect) && Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) > 1e-6));
+      if (clash) {
+        out.push({ id: fid('strain.structure'), checkId: 'strain.structure', severity: 'critical', category: 'site', title: `Dead-end structures of two strain buses overlap`, detail: 'Each structure needs its own ground. Where two strain buses meet, end them on one shared point, or build the short connections as rigid bus.', conductorIds: [c.id, o.id], at: clash.at, cite: [STRAIN_CITES.structures] });
+      }
+    }
+    const minSpan = strainMinSpan(c.kv);
+    const short = lay.spans.filter((sp) => sp.length < minSpan - 1e-6);
+    if (short.length) {
+      out.push({
+        id: fid('strain.short'),
+        checkId: 'strain.short',
+        severity: 'critical',
+        category: 'clearance',
+        title: `${c.kv} kV strain span of ${Math.min(...short.map((x) => x.length)).toFixed(1)} m is too short to string`,
+        detail: `Between two dead-end structures there must be room for both insulator strings and the conductor: at least ${minSpan.toFixed(1)} m here. Build short connections like this as rigid bus.`,
+        conductorIds: [c.id],
+        at: { x: (short[0]!.a.x + short[0]!.b.x) / 2, y: (short[0]!.a.y + short[0]!.b.y) / 2 },
+        cite: [STRAIN_CITES.bus],
+      });
+    }
+    for (const sp of lay.spans) {
+      if (sp.ok) continue;
+      out.push({
+        id: fid('strain.tension'),
+        checkId: 'strain.tension',
+        severity: 'critical',
+        category: 'clearance',
+        title: `${c.kv} kV strain span of ${sp.length.toFixed(0)} m is too long`,
+        detail: `To keep ground clearance (+50 %) it would need ${(sp.tensionN / 1000).toFixed(1)} kN of tension; strain bus is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (§4.12.1.7). Add an angle or dead-end structure to shorten the span.`,
+        conductorIds: [c.id],
+        at: { x: (sp.a.x + sp.b.x) / 2, y: (sp.a.y + sp.b.y) / 2 },
+        cite: [STRAIN_CITES.tension],
+      });
+    }
+  }
   return out;
 }
 
@@ -463,7 +545,9 @@ export function removalPath(design: Design, item: PlacedItem, rects: Map<string,
   const ownPorts = itemPorts(item, fp).map((p) => p.pos);
   for (const c of design.conductors) {
     if (c.points.length < 2) continue;
-    if (busHeight(c.kv, c.elevation) >= fp.height + vc.minToGroundedPartsM) continue;
+    // Strain bus dead-end structures stand on the ground in the way.
+    if (c.construction === 'strain') for (const st of strainLayoutIn(design, c).structures) markRect(st.rect, half - 0.01);
+    if (lowestBusHeight(design, c) >= fp.height + vc.minToGroundedPartsM * clearanceFactorOf(c)) continue;
     const ends = [c.points[0]!, c.points[c.points.length - 1]!];
     if (ends.some((e) => ownPorts.some((p) => Math.abs(p.x - e.x) < 1e-6 && Math.abs(p.y - e.y) < 1e-6))) continue;
     for (const env of conductorEnvelopes(c)) markRect(env, half - 0.01);
