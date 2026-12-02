@@ -10,7 +10,7 @@ import { ALTITUDE_CITES, clearanceClassFor } from '../engine/site';
 import { EVENT_ASSUMPTIONS, RATES } from '../engine/reliability';
 import { SCHEMES } from '../engine/schemes';
 import { FIXED_ANGLE, SHIELD_WIRE_LINE_EXTENSION_M, SHIELD_WIRE_MAX_TENSION_N } from '../engine/lightning';
-import { STRAIN, STRAIN_CITES, strainMaxSpan } from '../engine/strainBus';
+import { STRAIN, STRAIN_CITES } from '../engine/strainBus';
 
 export type Block =
   | { p: string }
@@ -161,7 +161,7 @@ export const BASE_ARTICLES: GuideArticle[] = [
         list: [
           'Spans are straight from structure to structure: every end needs a dead-end structure and every corner an angle structure. They are large, cost money, take ground and can block equipment removal and future expansion (section 4.12.1.2).',
           'Flexible conductors swing, so Table 4-7 phase spacing, metal-to-metal and ground clearances grow by at least 50 % (section 4.9).',
-          `Tension is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (section 4.12.1.7). The game strings every span at ${STRAIN.tensionPerSpanNm.toFixed(0)} N per metre of span, as in the bulletin's worked example (8896 N on a 60.96 m span, section 4.12.2.9), so every span sags the same fraction of its length for its conductor, and spans longer than ${strainMaxSpan().toFixed(0)} m need another structure.`,
+          `Tension is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (section 4.12.1.7). A longer span sags more; past a point it cannot keep its ground clearance without more tension than that, and needs another structure.`,
           'Connections from strain bus down to equipment are slack taps so they do not pull on the equipment (section 4.12.1.9).',
           'The span itself needs nothing on the ground beneath it, so a strain bus can cross a road, a removal route or an easement where nothing may be built.',
         ],

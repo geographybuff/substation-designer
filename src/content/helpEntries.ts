@@ -11,7 +11,6 @@ import { GROUNDING_RULES } from '../data/bulletin/grounding';
 import { voltageClassFor } from '../data/bulletin/voltageClasses';
 import { transformerHVCurrentA } from '../engine/calc';
 import { busHeight, CATALOG, CONDUCTOR_SIZES, defaultProps } from '../engine/catalog';
-import { strainMaxSpan } from '../engine/strainBus';
 import { ARRESTER_NEAR_M } from '../engine/checks/electrical';
 import { fenceRequiredDistance } from '../engine/checks/physical';
 import { alignItemToBus, voltagesFor } from '../engine/design';
@@ -371,14 +370,8 @@ export const FINDING_HELP: Record<string, FindingHelpFn> = {
     guide: 'strain-bus',
   }),
   'strain.tension': (f) => ({
-    what: `Every strain span is strung with the same tension per metre of span, so a longer span is pulled tighter. Past about ${strainMaxSpan().toFixed(0)} m it would need more than the usual 13,350 N (3000 lb), which overloads the conductor and its structures (section 4.12.1.7).`,
+    what: 'A long strain span sags more. To keep its 50 % larger ground clearance it would have to be pulled tighter than the usual 13,350 N (3000 lb) limit, which overloads the conductor and structures (section 4.12.1.7).',
     steps: ['Add a corner (an angle structure) part way along the span with the Strain bus tool, or split the run into two buses that meet at a dead-end.', 'Or carry this stretch on rigid bus with supports.'],
-    itemIds: f.conductorIds,
-    guide: 'strain-bus',
-  }),
-  'strain.sag': (f) => ({
-    what: 'A strain span sags in proportion to its length. This one hangs lower than the ground clearance for non-rigid conductors, which is the Table 4-7 value plus 50 % (section 4.9).',
-    steps: ['Add a corner (an angle structure) part way along the span to shorten it, or split the run into two buses that meet at a dead-end.', 'Or carry this stretch on rigid bus with supports.'],
     itemIds: f.conductorIds,
     guide: 'strain-bus',
   }),

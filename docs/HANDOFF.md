@@ -39,9 +39,8 @@ Compact status notes so work can resume quickly (e.g. after a usage-limit reset)
   (terminals or a bus above), untapped, ≤ `jumperMaxM(kv)` (4/6/8 m) and its sag ≤ `jumperTautLimitM` (wind swing
   keeps Table 4-7 metal-to-metal); otherwise rigid tube on `planSupports`. Junction risers are flexible drop loops
   everywhere. Strain bus: `engine/strainBus.ts` (pure: dead-end structures 1 m in from ends at equipment/bus, at free
-  ends and angle structures at corners; +50 % spacing and clearances §4.9; tension k·L with k = 146 N per metre of span from the
-  §4.12.2.9 example (8896 N on 60.96 m), so sag = wL/8k is a fixed fraction of span per conductor; limit 13,350 N
-  §4.12.1.7 caps spans at ~91 m; ground clearance (+50 %) checked separately (`strain.sag`); shortest span = both strings + 2 m; cost by structures).
+  ends and angle structures at corners; +50 % spacing and clearances §4.9; sag = wL²/8T, slack 2225 N, tightened only
+  as ground clearance needs, limit 13,350 N §4.12.1.7; shortest span = both strings + 2 m; cost by structures).
   Checks in `checks/physical.ts` (`strain.structure`, `strain.short`, `strain.tension`; strain bus may cross no-build
   areas, its structures may not; structures block removal routes). Objective `strain_span`. 3D in `render3d/strain.ts`.
 - **Bus supports** (unreleased): `planSupports` in `render3d/conductors.ts` (pure, tested over every solution):

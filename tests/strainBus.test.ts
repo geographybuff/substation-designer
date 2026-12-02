@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { conductorCost } from '../src/engine/costs';
 import { reviewDesign } from '../src/engine/review';
 import { clearanceClassFor, setSiteAltitude } from '../src/engine/site';
-import { phaseSpacingOf, STRAIN, strainConductorWeightNm, strainLayout, strainLayoutIn, strainMaxSpan, strainMinHeight, strainMinSpan, strainSagRatio, strainSpan } from '../src/engine/strainBus';
+import { phaseSpacingOf, STRAIN, strainLayout, strainLayoutIn, strainMinHeight, strainMinSpan, strainSpan } from '../src/engine/strainBus';
 import type { Conductor, Design } from '../src/engine/types';
 import { getLevel } from '../src/levels';
 import { SOLUTIONS } from '../src/levels/solutions';
@@ -36,35 +36,17 @@ describe('strain bus layout (§4.12)', () => {
     expect(strainMinHeight(69)).toBeCloseTo(1.5 * clearanceClassFor(69).groundClearanceM + STRAIN.sagMarginM);
   });
 
-  it('strings every span at the tension per metre of the §4.12.2.9 example, so sag is a fixed fraction of span', () => {
-    // 8896 N (2000 lb) on 60.96 m (200 ft): about 146 N per metre of span.
-    expect(STRAIN.tensionPerSpanNm).toBeCloseTo(8896 / 60.96, 6);
-    // The example itself: 795 kcmil ACSR (16.0 N/m) sags wL²/8T = 0.84 m, 1.37 % of the span.
-    expect((16.0 * 60.96 ** 2) / (8 * 8896)).toBeCloseTo(0.836, 2);
-    expect(strainSpan(115, 60.96).tensionN).toBeCloseTo(8896, 6);
-    for (const kv of [12.47, 69, 115]) {
-      for (const L of [5, 20, 60]) {
-        const s = strainSpan(kv, L);
-        expect(s.tensionN, `${kv} kV ${L} m`).toBeCloseTo(STRAIN.tensionPerSpanNm * L, 6);
-        expect(s.sagM / L, `${kv} kV ${L} m`).toBeCloseTo(strainSagRatio(kv), 9);
-        // The parabola for that tension.
-        expect(s.sagM).toBeCloseTo((strainConductorWeightNm(kv) * L * L) / (8 * s.tensionN), 9);
-      }
-    }
-    // Heavier conductor, more sag.
-    expect(strainSagRatio(115)).toBeGreaterThan(strainSagRatio(69));
-    expect(strainSagRatio(69)).toBeGreaterThan(strainSagRatio(12.47));
-  });
-
-  it('caps spans by the 13,350 N tension limit, the same for every voltage, and checks ground clearance on its own', () => {
-    expect(strainMaxSpan()).toBeCloseTo(STRAIN.maxTensionN / STRAIN.tensionPerSpanNm, 6);
-    for (const kv of [12.47, 69, 115]) {
-      expect(strainSpan(kv, strainMaxSpan() - 0.5).tensionOk).toBe(true);
-      expect(strainSpan(kv, strainMaxSpan() + 0.5).tensionOk).toBe(false);
-      // At the game's heights the tension limit is reached before a span sags into the ground clearance.
-      expect(strainSpan(kv, strainMaxSpan()).clearanceOk, `${kv} kV`).toBe(true);
-      expect(busHeightOf(kv) - strainSpan(kv, strainMaxSpan()).sagM).toBeGreaterThanOrEqual(strainMinHeight(kv));
-    }
+  it('strings short spans slack, pulls long spans tighter to keep ground clearance, and refuses spans past 13,350 N', () => {
+    const short = strainSpan(69, 20);
+    expect(short.tensionN).toBe(STRAIN.minTensionN);
+    expect(short.ok).toBe(true);
+    const long = strainSpan(69, 120);
+    expect(long.tensionN).toBeGreaterThan(STRAIN.minTensionN);
+    // Pulled exactly as tight as the ground clearance needs.
+    expect(busHeightOf(69) - long.sagM).toBeCloseTo(strainMinHeight(69), 6);
+    expect(strainSpan(69, 200).ok).toBe(false);
+    // More span, more sag.
+    expect(strainSpan(69, 40).sagM).toBeGreaterThan(strainSpan(69, 20).sagM);
   });
 });
 
