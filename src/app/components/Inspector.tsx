@@ -12,7 +12,7 @@ import type { DesignReview } from '../../engine/review';
 import type { Design, GroundConductorSize, LevelDef, PlacedItem, PropValue, Side, SurfacingMaterial } from '../../engine/types';
 import { kvColor } from '../../editor/theme';
 import { commit, store } from '../store';
-import { busConstructionOf, STRAIN, strainConductorName, strainLayoutIn } from '../../engine/strainBus';
+import { busConstructionOf, STRAIN, strainConductorName, strainLayoutIn, strainSagRatio } from '../../engine/strainBus';
 
 export const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
@@ -304,6 +304,10 @@ function ConductorInspector({ id, design, level, review }: { id: string; design:
             <b>
               {Math.max(0, ...strain.spans.map((x) => x.length)).toFixed(1)} m, {(Math.max(0, ...strain.spans.map((x) => x.tensionN)) / 1000).toFixed(1)} kN (max {(STRAIN.maxTensionN / 1000).toFixed(2)})
             </b>
+          </div>
+          <div class="metric">
+            <span>Sag (every span, §4.12.2.9 tension per metre)</span>
+            <b>{(strainSagRatio(c.kv) * 100).toFixed(2)} % of span</b>
           </div>
         </>
       )}

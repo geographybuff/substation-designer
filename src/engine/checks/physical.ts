@@ -12,7 +12,7 @@ import { distToRectBoundary, offsetPolyline, pointInRect, rectContainsRect, rect
 import { footprintOf, itemLabel, itemPorts, itemRect } from '../items';
 import type { Topology } from '../topology';
 import type { Conductor, Design, Finding, LevelDef, PlacedItem, Rect, Vec2 } from '../types';
-import { clearanceFactorOf, lowestBusHeight, phaseSpacingOf, STRAIN, STRAIN_CITES, strainLayoutIn, strainMinSpan } from '../strainBus';
+import { clearanceFactorOf, lowestBusHeight, phaseSpacingOf, STRAIN, STRAIN_CITES, strainLayoutIn, strainMaxSpan, strainMinHeight, strainMinSpan } from '../strainBus';
 
 /** Cosine between a terminal's outward direction and the bus leaving it from point p (-2 when the bus does not end at p). */
 function entryDot(c: Conductor, p: Vec2, dir: Vec2): number {
@@ -445,18 +445,33 @@ function checkStrainBus(design: Design, level: LevelDef, rects: Map<string, Rect
       });
     }
     for (const sp of lay.spans) {
-      if (sp.ok) continue;
-      out.push({
-        id: fid('strain.tension'),
-        checkId: 'strain.tension',
-        severity: 'critical',
-        category: 'clearance',
-        title: `${c.kv} kV strain span of ${sp.length.toFixed(0)} m is too long`,
-        detail: `To keep ground clearance (+50 %) it would need ${(sp.tensionN / 1000).toFixed(1)} kN of tension; strain bus is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (§4.12.1.7). Add an angle or dead-end structure to shorten the span.`,
-        conductorIds: [c.id],
-        at: { x: (sp.a.x + sp.b.x) / 2, y: (sp.a.y + sp.b.y) / 2 },
-        cite: [STRAIN_CITES.tension],
-      });
+      const at = { x: (sp.a.x + sp.b.x) / 2, y: (sp.a.y + sp.b.y) / 2 };
+      if (!sp.tensionOk) {
+        out.push({
+          id: fid('strain.tension'),
+          checkId: 'strain.tension',
+          severity: 'critical',
+          category: 'clearance',
+          title: `${c.kv} kV strain span of ${sp.length.toFixed(0)} m is too long`,
+          detail: `Strung at ${STRAIN.tensionPerSpanNm.toFixed(0)} N per metre of span (the §4.12.2.9 example), it needs ${(sp.tensionN / 1000).toFixed(1)} kN; strain bus is usually held to ${(STRAIN.maxTensionN / 1000).toFixed(2)} kN (3000 lb) or less (§4.12.1.7), which allows spans up to ${strainMaxSpan().toFixed(0)} m. Add an angle or dead-end structure to shorten the span.`,
+          conductorIds: [c.id],
+          at,
+          cite: [STRAIN_CITES.tension],
+        });
+      }
+      if (!sp.clearanceOk) {
+        out.push({
+          id: fid('strain.sag'),
+          checkId: 'strain.sag',
+          severity: 'critical',
+          category: 'clearance',
+          title: `${c.kv} kV strain span of ${sp.length.toFixed(0)} m sags too low`,
+          detail: `It sags ${sp.sagM.toFixed(2)} m to ${(lay.attachHeight - sp.sagM).toFixed(2)} m above grade; non-rigid conductors need the Table 4-7 ground clearance plus 50 % (§4.9), ${strainMinHeight(c.kv).toFixed(2)} m here with margin. Shorten the span with another structure.`,
+          conductorIds: [c.id],
+          at,
+          cite: [STRAIN_CITES.clearance],
+        });
+      }
     }
   }
   return out;

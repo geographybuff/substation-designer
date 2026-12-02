@@ -5,8 +5,10 @@
  * connection from the end structure down to equipment or to another bus is a slack tap
  * (§4.12.1.9). Because the conductors swing, Table 4-7 phase spacing, metal-to-metal
  * and ground clearances are increased by 50 % (§4.9, §4.12.2). Tension is held at or
- * below 13,350 N (3000 lb) (§4.12.1.7); the game strings spans slack (2225 N) and
- * pulls longer spans tighter only as far as the ground clearance needs.
+ * below 13,350 N (3000 lb) (§4.12.1.7). Every span is strung with the same tension per
+ * metre of span as the bulletin's worked example (8896 N on a 60.96 m span, §4.12.2.9),
+ * so every span has the same sag ratio for its conductor, and longer spans are pulled
+ * proportionally tighter until the tension limit caps the span.
  *
  * Pure: shared by the checks, costs, plan view and 3D view.
  */
@@ -14,6 +16,7 @@ import { busHeight } from './catalog';
 import { segments } from './geometry';
 import { itemPorts } from './items';
 import { clearanceClassFor } from './site';
+import { STRAIN_BUS_INSULATOR_EFFECT_EXAMPLE } from '../data/bulletin/rigidBus';
 import type { Citation } from '../data/bulletin/types';
 import type { Conductor, Design, LevelDef, Rect, Vec2 } from './types';
 
@@ -30,8 +33,12 @@ export const STRAIN = {
   clearanceFactor: 1.5,
   /** §4.12.1.7: usual maximum tension per conductor (N). */
   maxTensionN: 13_350,
-  /** Game choice: spans are strung slack (500 lb) unless a long span must be pulled tighter. */
-  minTensionN: 2_225,
+  /**
+   * Stringing tension per metre of span (N/m), from the §4.12.2.9 example: 8896 N (2000 lb) on a
+   * 60.96 m (200 ft) span of 795 kcmil ACSR. Tension proportional to span gives every span the same
+   * sag ratio, w / (8 k).
+   */
+  tensionPerSpanNm: STRAIN_BUS_INSULATOR_EFFECT_EXAMPLE.inputs.tensionN / STRAIN_BUS_INSULATOR_EFFECT_EXAMPLE.inputs.spanM,
   /** Distance from a bus end at equipment (or another bus) back to its dead-end structure (m). */
   setbackM: 1.0,
   /** Margin kept between the lowest point of the sag and the required ground clearance (m). */
@@ -90,15 +97,25 @@ export interface StrainSpanCalc {
   tensionN: number;
   sagM: number;
   /** Within the §4.12.1.7 tension limit. */
+  tensionOk: boolean;
+  /** The lowest point keeps the ground clearance (+50 %). */
+  clearanceOk: boolean;
   ok: boolean;
 }
 
-/** Tension and sag of one span (parabolic approximation of the catenary: sag = wL² / 8T). */
+/** Sag as a fraction of span for a voltage class's strain conductor: w / (8 k). */
+export const strainSagRatio = (kv: number) => strainConductorWeightNm(kv) / (8 * STRAIN.tensionPerSpanNm);
+
+/** Longest span the tension limit allows (m): the same for every voltage class. */
+export const strainMaxSpan = () => STRAIN.maxTensionN / STRAIN.tensionPerSpanNm;
+
+/** Tension and sag of one span: tension k·L, and the parabolic approximation of the catenary, sag = wL² / 8T. */
 export function strainSpan(kv: number, length: number): StrainSpanCalc {
-  const w = strainConductorWeightNm(kv);
-  const allowed = Math.max(0.05, strainAttachHeight(kv) - strainMinHeight(kv));
-  const tensionN = Math.max(STRAIN.minTensionN, (w * length * length) / (8 * allowed));
-  return { length, tensionN, sagM: (w * length * length) / (8 * tensionN), ok: tensionN <= STRAIN.maxTensionN + 1e-6 };
+  const tensionN = STRAIN.tensionPerSpanNm * length;
+  const sagM = strainSagRatio(kv) * length;
+  const tensionOk = tensionN <= STRAIN.maxTensionN + 1e-6;
+  const clearanceOk = strainAttachHeight(kv) - sagM >= strainMinHeight(kv) - 1e-6;
+  return { length, tensionN, sagM, tensionOk, clearanceOk, ok: tensionOk && clearanceOk };
 }
 
 export type StrainAnchor = 'port' | 'bus' | 'free';

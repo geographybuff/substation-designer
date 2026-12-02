@@ -14,8 +14,10 @@ builds attached on the [GitHub Releases page](https://github.com/geographybuff/s
 - Strain bus (projects with the bus choice): a Strain bus tool, and a Construction choice for any
   bus in the Inspector, which shows its structures, sag and tension. The review checks that its
   dead-end and angle structures stand on clear, buildable ground inside the fence, that no span is
-  too short to string or so long it needs more than 13,350 N of tension (§4.12.1.7), and that its
-  wider clearances are kept (§4.9). In 3D it hangs in catenaries from H-frame structures with
+  too short to string, and that its wider clearances are kept (§4.9). Every span is strung with the
+  same tension per metre of span as the bulletin's worked example (§4.12.2.9), so it sags the same
+  fraction of its length, and spans that would need more than 13,350 N (about 91 m) need another
+  structure (§4.12.1.7). In 3D it hangs in catenaries from H-frame structures with
   insulator strings and slack taps to the equipment. A new Field Guide article compares the two.
 - Sound. Each piece of equipment plays about two seconds of its normal operating sound as you place
   it: transformers and regulators hum at 120 Hz (twice the 60 Hz system frequency) with harmonics,
